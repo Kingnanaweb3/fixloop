@@ -35,6 +35,24 @@ Then a person taps Approve. After it goes live, Fixloop checks checkout again
 and rolls back to the last working Vercel build if it got worse — once per
 incident, then it waits for the owner.
 
+## Running without Nexus access
+
+The four AI steps read recorded answers instead of calling the API:
+
+```bash
+NEXUS_MODE=replay FIXLOOP_SCENARIO=demo-broken-import npm run dev
+```
+
+Everything else runs for real — the test shopper, the safety gate, the Vercel
+preview and rollback, the GitHub PR, the approval email, the undo. When access
+opens, `NEXUS_MODE=record` captures real answers into the same fixture files
+and `live` uses the API directly. Nothing else changes.
+
+A replayed call is marked `replayed: true` in `model_calls`, and
+`GET /api/incidents/:id` returns `totals.live: false` when any call was
+replayed — so a recorded figure can never reach the screen dressed as a
+measured one.
+
 ## Guardrails
 
 - Secrets and settings files never reach a model (`src/lib/secrets.ts`), and
