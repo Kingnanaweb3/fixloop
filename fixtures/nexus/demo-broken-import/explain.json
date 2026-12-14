@@ -1,0 +1,8 @@
+{
+  "servedModel": "accounts/fireworks/models/llama-v3p3-70b-instruct",
+  "latencyMs": 390,
+  "promptTokens": 180,
+  "cachedTokens": 0,
+  "completionTokens": 54,
+  "text": "{\"whatBroke\":\"Your checkout page stopped loading, so no one could pay.\",\"whatTheFixDoes\":\"It points the page back at the right price code, so checkout opens again.\"}"
+}

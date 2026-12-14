@@ -1,0 +1,8 @@
+{
+  "servedModel": "accounts/fireworks/models/llama-v3p3-70b-instruct",
+  "latencyMs": 2140,
+  "promptTokens": 8600,
+  "cachedTokens": 6200,
+  "completionTokens": 120,
+  "text": "{\"cause\":\"checkout page imports formatPrice from a module that no longer exports it after the rename\",\"suspectFiles\":[\"src/app/checkout/page.tsx\"],\"fixable\":true}"
+}

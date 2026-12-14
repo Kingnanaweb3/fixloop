@@ -45,3 +45,22 @@ assert.equal(ordersLost(12, 30), 6);
 assert.equal(minutesBetween(new Date('2026-12-14T03:00:00Z'), new Date('2026-12-14T03:17:00Z')), 17);
 
 console.log('smoke: all guards pass');
+
+// replay fixtures: the shape the loop depends on
+const { loadFixture } = await import('../src/lib/replay');
+const t = await loadFixture('demo-broken-import', 'triage');
+const triaged = JSON.parse(t.text) as { reallyBroken: boolean; kind: string; summary: string };
+assert.equal(triaged.reallyBroken, true);
+assert.equal(triaged.kind, 'code');
+assert.ok(triaged.summary.length > 0);
+const d = JSON.parse((await loadFixture('demo-broken-import', 'diagnose')).text) as
+  { cause: string; suspectFiles: string[]; fixable: boolean };
+assert.equal(d.fixable, true);
+assert.ok(d.suspectFiles.length > 0);
+const e = JSON.parse((await loadFixture('demo-broken-import', 'explain')).text) as
+  { whatBroke: string; whatTheFixDoes: string };
+assert.ok(e.whatBroke && e.whatTheFixDoes);
+await assert.rejects(() => loadFixture('no-such-scenario', 'triage'),
+  /no fixture/, 'a missing fixture must fail loudly, not return something empty');
+
+console.log('smoke: replay fixtures pass');

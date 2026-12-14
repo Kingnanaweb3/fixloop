@@ -1,0 +1,8 @@
+{
+  "servedModel": "accounts/fireworks/models/rune",
+  "latencyMs": 180,
+  "promptTokens": 420,
+  "cachedTokens": 0,
+  "completionTokens": 48,
+  "text": "{\"reallyBroken\":true,\"kind\":\"code\",\"summary\":\"Shoppers cannot get past the cart — the checkout page fails to load.\",\"confidence\":0.93}"
+}
