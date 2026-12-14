@@ -1,0 +1,37 @@
+import { NextResponse } from 'next/server';
+import { one, query } from '@/lib/db';
+
+export const runtime = 'nodejs';
+
+/** Everything the live fix screen shows: steps, models, timers, cost. */
+export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const { id } = await ctx.params;
+  const incident = await one(`select * from incidents where id=$1`, [id]);
+  const attempts = await query(
+    `select * from fix_attempts where incident_id=$1 order by attempt_no`, [id],
+  );
+  const calls = await query(
+    `select step, requested_model, served_model, latency_ms, prompt_tokens,
+            cached_tokens, completion_tokens, cost_usd, baseline_usd, created_at
+       from model_calls where incident_id=$1 order by created_at`,
+    [id],
+  );
+  const totals = await one<{ ai_ms: string; cost_usd: string; baseline_usd: string }>(
+    `select coalesce(sum(latency_ms),0) as ai_ms,
+            coalesce(sum(cost_usd),0) as cost_usd,
+            coalesce(sum(baseline_usd),0) as baseline_usd
+       from model_calls where incident_id=$1`,
+    [id],
+  );
+  return NextResponse.json({
+    incident,
+    attempts,
+    calls,
+    totals: {
+      aiSeconds: Number(totals.ai_ms) / 1000,
+      costUsd: Number(totals.cost_usd),
+      baselineUsd: Number(totals.baseline_usd),
+      savedUsd: Number(totals.baseline_usd) - Number(totals.cost_usd),
+    },
+  });
+}
