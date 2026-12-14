@@ -88,9 +88,12 @@ create table if not exists model_calls (
   latency_ms      int not null default 0,
   cost_usd        numeric(10,6) not null default 0,
   baseline_usd    numeric(10,6) not null default 0,
+  replayed        bool not null default false,
   created_at      timestamptz not null default now()
 );
 create index if not exists model_calls_attempt on model_calls (fix_attempt_id);
+-- for databases created before replay mode existed
+alter table model_calls add column if not exists replayed bool not null default false;
 
 create table if not exists deployments (
   id              bigserial primary key,
