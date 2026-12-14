@@ -18,6 +18,15 @@ function num(name: string, fallback: number): number {
 }
 
 export const env = {
+  /** live = call Nexus. replay = read recorded answers. record = call and save. */
+  get nexusMode(): 'live' | 'replay' | 'record' {
+    const m = process.env['NEXUS_MODE'] ?? 'live';
+    if (m !== 'live' && m !== 'replay' && m !== 'record') {
+      throw new Error(`NEXUS_MODE must be live, replay or record, got "${m}"`);
+    }
+    return m;
+  },
+  get scenario() { return process.env['FIXLOOP_SCENARIO'] ?? 'default'; },
   get nexusKey() { return req('NEXUS_API_KEY'); },
   get nexusBaseUrl() { return req('NEXUS_BASE_URL'); },
   get models() {

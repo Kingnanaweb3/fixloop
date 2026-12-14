@@ -2,6 +2,9 @@ import OpenAI from 'openai';
 import { env } from './env';
 import { query } from './db';
 import { BASELINE_RATE, RATES, costUsd, rateFor } from './prices';
+import { loadFixture, fixturePath, type Fixture } from './replay';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
 
 export type Step = 'triage' | 'diagnose' | 'patch' | 'explain';
 
@@ -24,6 +27,8 @@ export type CallResult = {
   latencyMs: number;
   costUsd: number;
   baselineUsd: number;
+  /** True when this came off disk, not from Nexus. Never shown as a real cost. */
+  replayed: boolean;
 };
 
 export type CallOpts = {
@@ -37,12 +42,42 @@ export type CallOpts = {
   json?: boolean;
 };
 
+/** Price whatever model was actually served; refuse to guess a rate. */
+function priceCall(
+  opts: { step: Step; requestedModel: string; servedModel: string; text: string;
+          promptTokens: number; cachedTokens: number; completionTokens: number;
+          latencyMs: number; replayed: boolean },
+): CallResult {
+  const priced = RATES[opts.servedModel] ? opts.servedModel : opts.requestedModel;
+  const rate = rateFor(priced);
+  return {
+    text: opts.text,
+    servedModel: opts.servedModel,
+    requestedModel: opts.requestedModel,
+    step: opts.step,
+    promptTokens: opts.promptTokens,
+    cachedTokens: opts.cachedTokens,
+    completionTokens: opts.completionTokens,
+    latencyMs: opts.latencyMs,
+    costUsd: costUsd(rate, opts.promptTokens, opts.cachedTokens, opts.completionTokens),
+    baselineUsd: costUsd(BASELINE_RATE, opts.promptTokens, opts.cachedTokens, opts.completionTokens),
+    replayed: opts.replayed,
+  };
+}
+
 /**
  * One AI step, through Nexus. Records what Nexus actually served so the
  * routing panel shows real picks, not our guesses.
  */
 export async function callNexus(opts: CallOpts): Promise<CallResult> {
   const requestedModel = opts.model ?? env.models[opts.step];
+
+  if (env.nexusMode === 'replay') {
+    const f = await loadFixture(env.scenario, opts.step);
+    console.warn(`[nexus] REPLAY ${opts.step} from fixture (${env.scenario}) — not a live call`);
+    return priceCall({ ...f, step: opts.step, requestedModel, replayed: true });
+  }
+
   const started = Date.now();
 
   const res = await nexus().chat.completions.create({
@@ -70,23 +105,21 @@ export async function callNexus(opts: CallOpts): Promise<CallResult> {
   const completionTokens = usage?.completion_tokens ?? 0;
   const cachedTokens = usage?.prompt_tokens_details?.cached_tokens ?? 0;
 
-  // Price the model Nexus served. If Auto picked something we have no rate
-  // for, say so loudly rather than printing a wrong cost on screen.
-  const priced = RATES[servedModel] ? servedModel : requestedModel;
-  const rate = rateFor(priced);
+  if (env.nexusMode === 'record') {
+    const fixture: Fixture = {
+      servedModel, latencyMs, promptTokens, cachedTokens, completionTokens, text,
+      recordedAt: new Date().toISOString(),
+    };
+    const path = fixturePath(env.scenario, opts.step);
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, JSON.stringify(fixture, null, 2) + '\n', 'utf8');
+    console.warn(`[nexus] recorded ${opts.step} -> ${path}`);
+  }
 
-  return {
-    text,
-    servedModel,
-    requestedModel,
-    step: opts.step,
-    promptTokens,
-    cachedTokens,
-    completionTokens,
-    latencyMs,
-    costUsd: costUsd(rate, promptTokens, cachedTokens, completionTokens),
-    baselineUsd: costUsd(BASELINE_RATE, promptTokens, cachedTokens, completionTokens),
-  };
+  return priceCall({
+    text, servedModel, requestedModel, step: opts.step,
+    promptTokens, cachedTokens, completionTokens, latencyMs, replayed: false,
+  });
 }
 
 export async function recordCall(
@@ -97,13 +130,13 @@ export async function recordCall(
     `insert into model_calls
        (fix_attempt_id, incident_id, step, requested_model, served_model,
         prompt_tokens, cached_tokens, completion_tokens, latency_ms,
-        cost_usd, baseline_usd)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+        cost_usd, baseline_usd, replayed)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
     [
       ids.fixAttemptId ?? null, ids.incidentId, call.step,
       call.requestedModel, call.servedModel,
       call.promptTokens, call.cachedTokens, call.completionTokens,
-      call.latencyMs, call.costUsd, call.baselineUsd,
+      call.latencyMs, call.costUsd, call.baselineUsd, call.replayed,
     ],
   );
 }
