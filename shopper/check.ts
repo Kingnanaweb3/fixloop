@@ -67,8 +67,15 @@ export async function runShopperCheck(opts: {
 
     step = 'checkout';
     await page.getByTestId('checkout-button').click();
-    // The payment form must render. We go no further than this.
+    // The payment form must render, and the pay button must be there and
+    // usable. A form with no reachable button is a broken checkout even
+    // though the page loaded. We never click it.
     await page.getByTestId('payment-form').waitFor({ state: 'visible' });
+    const pay = page.getByTestId('pay-button');
+    await pay.waitFor({ state: 'visible' });
+    if (await pay.isDisabled()) {
+      throw new Error('The pay button is on the page but disabled');
+    }
 
     if (opts.screenshotPath) {
       await page.screenshot({ path: opts.screenshotPath, fullPage: true });
