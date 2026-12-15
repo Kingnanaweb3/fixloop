@@ -53,6 +53,31 @@ A replayed call is marked `replayed: true` in `model_calls`, and
 replayed — so a recorded figure can never reach the screen dressed as a
 measured one.
 
+## Source reaches the patch step unaltered
+
+The patch model copies its anchor text out of what it was shown. If that text
+had been redacted, the anchor would exist only in the redacted copy, match
+nothing in the real file, and the fix would fail to apply with nothing saying
+why. So the patch step's prompt is sent exactly as written (`verbatim: true`
+in `callNexus`).
+
+Secrets are still kept out of it, two ways: secret and settings files are
+dropped by path before anything is read, and the prompt is scanned for shapes
+that are a credential wherever they appear — a private key block, a JWT, an
+AWS key id, a provider key, a bearer token, or one of Fixloop's own settings
+values. A hit is a refusal naming the file, not a quiet rewrite. Every other
+step is redacted as before.
+
+## When a fix is never approved
+
+An incident waiting on a person does not block the site forever. A passing
+check closes it, because the break is over — the pull request stays open on
+GitHub for the owner to merge or close, and nothing is merged on its own.
+If no check passes either, `APPROVAL_TIMEOUT_HOURS` (default 6) applies: past
+that, the incident is stopped with `stop_reason = 'approval_timeout'` and the
+next failure opens a fresh one. Without this, an unapproved fix would swallow
+every later break on that site in silence.
+
 ## Guardrails
 
 - Secrets and settings files never reach a model (`src/lib/secrets.ts`):
