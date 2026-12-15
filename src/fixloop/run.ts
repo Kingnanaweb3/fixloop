@@ -132,7 +132,9 @@ async function runFixLoop(
     throw new GuardStop(
       'tries_used',
       `Fixloop already tried ${used} times to fix this same problem in the last day and ` +
-        `will not try again on its own.`,
+        `will not try again on its own. It treats these as the same problem: ` +
+        `"${incident.failed_step ?? failure.failedStep}" failing with ` +
+        `"${incident.problem_note ?? 'an error of the same shape'}".`,
     );
   }
 
@@ -274,7 +276,9 @@ async function runFixLoop(
   const triedTotal = used + left;
   await stopIncident(
     incidentId, 'tries_used',
-    `Fixloop tried ${triedTotal} times and could not fix it.`,
+    `Fixloop tried ${triedTotal} times and could not fix it. It counted these as ` +
+      `one problem: "${incident.failed_step ?? failure.failedStep}" failing with ` +
+      `"${incident.problem_note ?? 'an error of the same shape'}".`,
   );
   await sendNotFixableEmail({
     to: site.owner_email, siteName: site.name,
