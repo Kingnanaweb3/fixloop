@@ -55,12 +55,36 @@ measured one.
 
 ## Guardrails
 
-- Secrets and settings files never reach a model (`src/lib/secrets.ts`), and
-  key-shaped strings in error logs are redacted.
-- `MAX_FIX_ATTEMPTS` tries per incident, then it stops and says what it found.
-- Daily spend cap per site, checked before the loop starts.
+- Secrets and settings files never reach a model (`src/lib/secrets.ts`):
+  env files, keys, certificates, lockfiles and cloud settings are blocked by
+  path, and a secret file in a commit diff keeps its name but never its
+  contents. Text is redacted twice: where it is read, and again on the whole
+  prompt inside `callNexus`, the one call path. Redaction covers the values
+  of this app's own secret settings, known key shapes, private key blocks,
+  JWTs, passwords in connection strings and secret-named literals. Error
+  text is redacted before it is stored, so the feed never shows a key.
+- `MAX_FIX_ATTEMPTS` tries per problem (same failing step and error shape),
+  counted across incidents over 24 hours, then it stops and says what it
+  found.
+- Daily spend cap per site (`sites.daily_spend_cap_cents`), checked inside
+  `callNexus` before every model call. Replayed calls cost nothing and do not
+  count.
+- A guard that stops the work marks the incident `gave_up` with a
+  `stop_reason` (`daily_spend_cap` or `tries_used`) and emails the owner once.
 - The test shopper stops before payment, so it never places a real order.
 - Approval and undo links are HMAC-signed.
+
+## Error feed and orders-lost counter
+
+Every check the shopper reports is stored. A failed check joins the open
+incident for that site, or opens one: one incident per break, until a
+passing check resolves it. Further failures during a break are counted and
+linked, and start no new AI work.
+
+The orders-lost counter is the site's `orders_per_hour` times the minutes
+since the first failure. It runs while the incident is open and freezes
+when a passing check resolves it. A bot block counts nothing, since only our
+checker was stopped.
 
 ## Run it
 
@@ -69,6 +93,7 @@ cp .env.example .env            # fill in Nexus, GitHub, Vercel, Resend
 npm install
 npm run db:push                 # psql, creates the schema
 npm run typecheck && npm test   # guards, no network needed
+DATABASE_URL=... npm run test:db # feed, counter and guards against a real Postgres
 npm run dev
 
 # the test shopper, against the demo shop
@@ -80,7 +105,8 @@ SITE_ID=... SHOP_URL=... FIXLOOP_URL=http://localhost:3000 npm run shopper
 | Route | What |
 |---|---|
 | `POST /api/checks/report` | the shopper reports every run; a failure starts the loop |
-| `GET /api/incidents` | incident list for the dashboard |
+| `GET /api/feed?siteId=&limit=` | error feed: failed checks, newest first, under their incident, with its orders-lost counter |
+| `GET /api/incidents` | incident list for the dashboard, with each orders-lost counter |
 | `GET /api/incidents/:id` | steps, models, timers and cost for the live fix screen |
 | `GET /api/fixes/:id/approve?t=` | the one-tap link in the owner's email |
 | `POST /api/fixes/:id/rollback?t=` | one-tap undo for a fix already live |
