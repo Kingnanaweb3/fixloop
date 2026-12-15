@@ -1,6 +1,7 @@
-import { query, one, maybeOne } from '@/lib/db';
+import { query, one } from '@/lib/db';
 import { env } from '@/lib/env';
-import { spentTodayCents } from '@/lib/nexus';
+import { GuardStop, triesLeft, triesUsedForProblem } from '@/lib/guards';
+import { recordFailure, resolveIncident, stopIncident, type IncidentRow } from './incidents';
 import { openFixPr, mergeFixPr, closeFixPr } from '@/lib/github';
 import { lastGoodProduction, rollbackTo } from '@/lib/vercel';
 import { sendApprovalEmail, sendNotFixableEmail } from '@/lib/mail';
@@ -16,6 +17,7 @@ type Site = {
   id: string; name: string; url: string; repo_full_name: string;
   owner_email: string; backup_approver_email: string | null;
   auto_undo_enabled: boolean; daily_spend_cap_cents: number;
+  orders_per_hour: string;
 };
 
 type Incident = {
@@ -23,7 +25,6 @@ type Incident = {
   summary: string | null; opened_at: Date; confirmed_at: Date | null;
 };
 
-const ORDERS_PER_HOUR = 12; // demo shop's rate; per-site setting later
 
 /** Entry point: the test shopper has just reported a failed check. */
 export async function onFailedCheck(args: {
@@ -35,25 +36,43 @@ export async function onFailedCheck(args: {
 }): Promise<{ incidentId: string; action: string }> {
   const site = await one<Site>(`select * from sites where id = $1`, [args.siteId]);
 
-  // One incident per break: reuse the open one instead of opening a second.
-  const open = await maybeOne<Incident>(
-    `select * from incidents
-      where site_id = $1 and status not in ('resolved','not_fixable','gave_up')
-      order by opened_at desc limit 1`,
-    [args.siteId],
-  );
-  if (open) return { incidentId: open.id, action: `already handling (${open.status})` };
+  // The failure goes into the feed under its incident. One incident per
+  // break: a failure during a break already being handled (or stopped by a
+  // guard) is logged against it and starts no new AI work.
+  const { incident, isNew } = await recordFailure(args);
+  if (!isNew) {
+    return {
+      incidentId: incident.id,
+      action: `already handling (${incident.status}), failure ${incident.fail_count} logged`,
+    };
+  }
 
-  const incident = await one<Incident>(
-    `insert into incidents (site_id, first_check_id) values ($1, $2) returning *`,
-    [args.siteId, args.checkId],
-  );
+  try {
+    return { incidentId: incident.id, action: await handleNewIncident(site, incident, args) };
+  } catch (err) {
+    if (!(err instanceof GuardStop)) throw err;
+    // A guard stopped us. Not a crash: record why and tell the owner once.
+    await stopIncident(incident.id, err.reason, err.message);
+    await sendNotFixableEmail({
+      to: site.owner_email,
+      siteName: site.name,
+      whatBroke: `Checkout is failing at "${args.failedStep}".`,
+      whoIsDown: err.message,
+    });
+    return { incidentId: incident.id, action: `stopped by guard: ${err.reason}` };
+  }
+}
 
+async function handleNewIncident(
+  site: Site,
+  incident: IncidentRow,
+  args: { failedStep: string; errorText: string; consoleErrors: string[] },
+): Promise<string> {
   const recentFailures = Number(
     (await one<{ n: string }>(
       `select count(*) as n from checks
         where site_id = $1 and status = 'fail' and started_at > now() - interval '15 minutes'`,
-      [args.siteId],
+      [site.id],
     )).n,
   );
 
@@ -66,11 +85,8 @@ export async function onFailedCheck(args: {
   });
 
   if (!verdict.reallyBroken) {
-    await query(
-      `update incidents set status='resolved', kind=$2, summary=$3, resolved_at=now() where id=$1`,
-      [incident.id, verdict.kind, verdict.summary],
-    );
-    return { incidentId: incident.id, action: 'blip, no alert' };
+    await resolveIncident(incident.id, { kind: verdict.kind, summary: verdict.summary });
+    return 'blip, no alert';
   }
 
   await query(
@@ -87,23 +103,37 @@ export async function onFailedCheck(args: {
       whatBroke: verdict.summary,
       whoIsDown: verdict.whoIsDown ?? verdict.kind,
     });
-    return { incidentId: incident.id, action: `not fixable by code (${verdict.kind})` };
+    return `not fixable by code (${verdict.kind})`;
   }
 
-  const action = await runFixLoop(site, incident.id, args);
-  return { incidentId: incident.id, action };
+  return await runFixLoop(site, incident, args);
 }
 
-/** Up to MAX_FIX_ATTEMPTS tries, then stop and tell the owner what we found. */
+/**
+ * Up to MAX_FIX_ATTEMPTS tries per problem, then stop and tell the owner
+ * what we found. Tries are counted per problem (same failing step, same
+ * error shape) across incidents in the last 24 hours, so a break that comes
+ * back does not get a fresh set. The daily spend cap is checked inside every
+ * model call; hitting it throws GuardStop, handled by onFailedCheck.
+ */
 async function runFixLoop(
   site: Site,
-  incidentId: string,
+  incident: IncidentRow,
   failure: { failedStep: string; errorText: string; consoleErrors: string[] },
 ): Promise<string> {
-  const spent = await spentTodayCents(site.id);
-  if (spent >= site.daily_spend_cap_cents) {
-    await query(`update incidents set status='gave_up' where id=$1`, [incidentId]);
-    return `daily spend cap reached (${spent.toFixed(1)}c of ${site.daily_spend_cap_cents}c)`;
+  const incidentId = incident.id;
+  const key = incident.problem_key;
+  if (!key) throw new Error(`Incident ${incidentId} has no problem key; recordFailure sets one.`);
+
+  const max = env.limits.maxAttempts;
+  const used = await triesUsedForProblem(site.id, key);
+  const left = triesLeft(used, max);
+  if (left === 0) {
+    throw new GuardStop(
+      'tries_used',
+      `Fixloop already tried ${used} times to fix this same problem in the last day and ` +
+        `will not try again on its own.`,
+    );
   }
 
   await query(`update incidents set status='fixing' where id=$1`, [incidentId]);
@@ -130,8 +160,15 @@ async function runFixLoop(
   const sources = await loadSuspectSources(site.repo_full_name, d.suspectFiles);
   let lastFailure: string | undefined;
 
-  for (let attempt = 1; attempt <= env.limits.maxAttempts; attempt++) {
+  // attempt_no keeps counting within this incident, in case it is retried.
+  const done = Number((await one<{ n: string }>(
+    `select count(*) as n from fix_attempts where incident_id = $1`, [incidentId],
+  )).n);
+
+  for (let i = 1; i <= left; i++) {
+    const attempt = done + i;
     const startedAt = Date.now();
+    let openPr: number | undefined;
     const row = await one<{ id: string }>(
       `insert into fix_attempts (incident_id, attempt_no, cause) values ($1,$2,$3) returning id`,
       [incidentId, attempt, d.cause],
@@ -158,6 +195,7 @@ async function runFixLoop(
         body: `Cause: ${d.cause}\n\nChange: ${written.patch.note}\n\nIncident ${incidentId}, attempt ${attempt}.`,
         edits: written.patch.edits,
       });
+      openPr = pr.prNumber;
 
       const gate = await runGate({
         edits: written.patch.edits,
@@ -185,6 +223,7 @@ async function runFixLoop(
         lastFailure = `${failed?.name}: ${failed?.detail}`;
         await query(`update fix_attempts set status='gate_failed' where id=$1`, [fixAttemptId]);
         await closeFixPr(site.repo_full_name, pr.prNumber);
+        openPr = undefined;
         continue;
       }
 
@@ -194,16 +233,17 @@ async function runFixLoop(
         cause: d.cause, patchNote: written.patch.note, failedStep: failure.failedStep,
       });
 
-      const incident = await one<Incident>(`select * from incidents where id=$1`, [incidentId]);
-      const minutesDown = minutesBetween(incident.opened_at, new Date());
+      const current = await one<Incident>(`select * from incidents where id=$1`, [incidentId]);
+      const minutesDown = minutesBetween(current.opened_at, new Date());
 
       await query(
         `update fix_attempts set status='awaiting_approval', explanation=$2 where id=$1`,
         [fixAttemptId, `${plain.whatBroke} ${plain.whatTheFixDoes}`],
       );
+      const lostSoFar = ordersLost(Number(site.orders_per_hour), minutesDown);
       await query(
         `update incidents set status='awaiting_approval', orders_lost_estimate=$2 where id=$1`,
-        [incidentId, ordersLost(ORDERS_PER_HOUR, minutesDown)],
+        [incidentId, lostSoFar],
       );
 
       await sendApprovalEmail({
@@ -212,7 +252,7 @@ async function runFixLoop(
         whatBroke: plain.whatBroke,
         whatTheFixDoes: plain.whatTheFixDoes,
         downForMinutes: minutesDown,
-        ordersLost: ordersLost(ORDERS_PER_HOUR, minutesDown),
+        ordersLost: lostSoFar,
         costUsd: written.costUsd,
         previewUrl: gate.previewUrl ?? site.url,
         fixAttemptId,
@@ -223,16 +263,25 @@ async function runFixLoop(
       lastFailure = err instanceof Error ? err.message : String(err);
       await query(`update fix_attempts set status='failed', explanation=$2 where id=$1`,
         [fixAttemptId, lastFailure]);
+      if (err instanceof GuardStop) {
+        // Budget ran out mid-attempt: leave no half-made fix open on GitHub.
+        if (openPr !== undefined) await closeFixPr(site.repo_full_name, openPr);
+        throw err;
+      }
     }
   }
 
-  await query(`update incidents set status='gave_up' where id=$1`, [incidentId]);
+  const triedTotal = used + left;
+  await stopIncident(
+    incidentId, 'tries_used',
+    `Fixloop tried ${triedTotal} times and could not fix it.`,
+  );
   await sendNotFixableEmail({
     to: site.owner_email, siteName: site.name,
     whatBroke: d.cause,
-    whoIsDown: `Fixloop tried ${env.limits.maxAttempts} times and could not fix it. Last problem: ${lastFailure}`,
+    whoIsDown: `Fixloop tried ${triedTotal} times and could not fix it. Last problem: ${lastFailure}`,
   });
-  return `gave up after ${env.limits.maxAttempts} attempts`;
+  return `gave up after ${triedTotal} attempts`;
 }
 
 /** The owner tapped Approve. Merge, let Vercel deploy, then watch. */
@@ -294,10 +343,7 @@ export async function watchAndUndo(args: {
 
   if (check.status === 'pass') {
     await query(`update fix_attempts set status='live' where id=$1`, [args.fixAttemptId]);
-    await query(
-      `update incidents set status='resolved', resolved_at=now() where id=$1`,
-      [args.incidentId],
-    );
+    await resolveIncident(args.incidentId);
     return 'live and checkout works';
   }
 
