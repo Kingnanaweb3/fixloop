@@ -1,6 +1,7 @@
 import { query, tx } from '@/lib/db';
+import { env } from '@/lib/env';
 import { incidentOrdersLost } from '@/lib/money';
-import { problemKey, type StopReason } from '@/lib/guards';
+import { normalizeError, problemKey, type StopReason } from '@/lib/guards';
 
 export type IncidentRow = {
   id: string;
@@ -19,8 +20,16 @@ export type IncidentRow = {
   fail_count: number;
   last_failed_at: Date | null;
   problem_key: string | null;
+  problem_note: string | null;
   stop_reason: StopReason | null;
 };
+
+/**
+ * States where the incident is waiting on a person, not on Fixloop. They
+ * are left open by a passing check only for as long as the timeout allows:
+ * past that, an unapproved fix would block every later break on the site.
+ */
+const WAITING_ON_A_PERSON = ['awaiting_approval', 'approved', 'fixing', 'live'];
 
 /**
  * A failed check becomes part of an incident. One incident per break: while
@@ -40,12 +49,32 @@ export async function recordFailure(args: {
   return tx(async (q) => {
     await q(`select pg_advisory_xact_lock(hashtext('fixloop:incident:' || $1))`, [args.siteId]);
 
-    const [open] = await q<IncidentRow>(
+    const [found] = await q<IncidentRow>(
       `select * from incidents
         where site_id = $1 and status <> 'resolved'
         order by opened_at desc limit 1`,
       [args.siteId],
     );
+
+    // A fix nobody approved must not block the site forever. Once it is past
+    // the timeout, stop it and let this failure open a fresh incident.
+    let open = found;
+    if (found && WAITING_ON_A_PERSON.includes(found.status)) {
+      const waitedHours =
+        (Date.now() - new Date(found.last_failed_at ?? found.opened_at).getTime()) / 3_600_000;
+      if (waitedHours >= env.limits.approvalTimeoutHours) {
+        await q(
+          `update incidents
+              set status = 'gave_up', stop_reason = 'approval_timeout',
+                  summary = coalesce(summary, $2)
+            where id = $1`,
+          [found.id,
+           `A fix waited ${Math.round(waitedHours)} hours for approval and was not approved. ` +
+           `Fixloop stopped holding this incident open so later breaks are still handled.`],
+        );
+        open = undefined;
+      }
+    }
 
     let incident: IncidentRow;
     let isNew: boolean;
@@ -62,11 +91,13 @@ export async function recordFailure(args: {
     } else {
       const [row] = await q<IncidentRow>(
         `insert into incidents
-           (site_id, first_check_id, failed_step, last_error, fail_count, last_failed_at, problem_key)
-         values ($1, $2, $3, $4, 1, now(), $5)
+           (site_id, first_check_id, failed_step, last_error, fail_count, last_failed_at,
+            problem_key, problem_note)
+         values ($1, $2, $3, $4, 1, now(), $5, $6)
          returning *`,
         [args.siteId, args.checkId, args.failedStep, args.errorText,
-          problemKey(args.failedStep, args.errorText)],
+          problemKey(args.failedStep, args.errorText),
+          normalizeError(args.errorText)],
       );
       incident = row as IncidentRow;
       isNew = true;
@@ -92,13 +123,18 @@ export async function stopIncident(incidentId: string, reason: StopReason, messa
  */
 async function freeze(rows: { id: string; opened_at: Date; resolved_at: Date; kind: string | null;
   orders_per_hour: string }[]): Promise<string[]> {
-  for (const r of rows) {
-    const lost = incidentOrdersLost(
-      { openedAt: r.opened_at, resolvedAt: r.resolved_at, kind: r.kind },
-      Number(r.orders_per_hour), r.resolved_at,
-    );
-    await query(`update incidents set orders_lost_estimate = $2 where id = $1`, [r.id, lost]);
-  }
+  if (rows.length === 0) return [];
+  // One transaction: either every counter freezes or none does, so a crash
+  // part way cannot leave some incidents closed with a counter still running.
+  await tx(async (q) => {
+    for (const r of rows) {
+      const lost = incidentOrdersLost(
+        { openedAt: r.opened_at, resolvedAt: r.resolved_at, kind: r.kind },
+        Number(r.orders_per_hour), r.resolved_at,
+      );
+      await q(`update incidents set orders_lost_estimate = $2 where id = $1`, [r.id, lost]);
+    }
+  });
   return rows.map((r) => r.id);
 }
 
@@ -116,13 +152,20 @@ export async function resolveIncident(
       returning i.id, i.opened_at, i.resolved_at, i.kind, s.orders_per_hour`,
     [incidentId, fields.kind ?? null, fields.summary ?? null],
   );
-  if (rows.length !== 1) throw new Error(`No incident ${incidentId} to resolve`);
+  // Already resolved: leave it, so resolved_at is not pushed forward and the
+  // frozen orders-lost number does not grow after the fact.
+  if (rows.length === 0) return;
   await freeze(rows);
 }
 
 /**
- * A passing check: the break is over. Incidents still waiting on the owner
- * (a fix awaiting approval, or one being shipped) are left for that flow.
+ * A passing check: the break is over, so the incident closes and its counter
+ * freezes. That includes one still waiting for approval — checkout works
+ * again, so the fix is moot. Its pull request stays open on GitHub for the
+ * owner to merge or close; nothing is merged on its own.
+ *
+ * An incident mid-deploy ('approved', 'live') is left to watchAndUndo, which
+ * is already watching that deployment and will resolve or roll it back.
  */
 export async function resolveOpenIncidentsForSite(siteId: string): Promise<string[]> {
   const rows = await query<{ id: string; opened_at: Date; resolved_at: Date; kind: string | null;
@@ -131,7 +174,7 @@ export async function resolveOpenIncidentsForSite(siteId: string): Promise<strin
         set status = 'resolved', resolved_at = now()
        from sites s
       where i.site_id = $1 and s.id = i.site_id
-        and i.status in ('open','confirmed','gave_up','not_fixable')
+        and i.status in ('open','confirmed','gave_up','not_fixable','awaiting_approval','fixing')
       returning i.id, i.opened_at, i.resolved_at, i.kind, s.orders_per_hour`,
     [siteId],
   );

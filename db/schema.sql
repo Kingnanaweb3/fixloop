@@ -124,6 +124,10 @@ alter table incidents add column if not exists last_failed_at timestamptz;
 -- Same failing step + same error shape = same problem, across incidents.
 -- The 3-tries guard counts attempts per problem, not per incident.
 alter table incidents add column if not exists problem_key    text;
--- Why Fixloop stopped on its own: daily_spend_cap | tries_used | null.
+-- Why Fixloop stopped on its own:
+-- daily_spend_cap | tries_used | approval_timeout | null.
 alter table incidents add column if not exists stop_reason    text;
+-- The error as the problem key saw it, so a key that lumped two different
+-- breaks together can be seen rather than guessed at.
+alter table incidents add column if not exists problem_note   text;
 create index if not exists incidents_problem on incidents (site_id, problem_key, opened_at desc);

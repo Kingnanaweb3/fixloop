@@ -54,5 +54,10 @@ export const env = {
     get maxChangedLines() { return num('MAX_CHANGED_LINES', 40); },
     get maxChangedFiles() { return num('MAX_CHANGED_FILES', 3); },
     get dailySpendCapCents() { return num('DAILY_SPEND_CAP_CENTS', 200); },
+    /**
+     * How long a fix may sit waiting for a person before its incident stops
+     * blocking later breaks on the same site.
+     */
+    get approvalTimeoutHours() { return num('APPROVAL_TIMEOUT_HOURS', 6); },
   },
 };
