@@ -51,10 +51,16 @@ export function assertNotSecret(path: string): void {
 // are about to send or show (error logs and diffs can carry them).
 // Known key prefixes, each with its own separator, so ordinary words that
 // happen to start with "re" or "sk" are left alone.
+// A provider prefix, an optional short environment segment, then the key
+// itself: either twelve or more characters carrying a digit, or sixteen or
+// more without one. Real keys meet one of those; the segments of an
+// identifier like `re_render_queue_handler` or `pk_default_configuration`
+// meet neither, so ordinary code is left alone.
+const KEY_BODY = '(?:(?=[A-Za-z0-9]*\\d)[A-Za-z0-9]{12,}|[A-Za-z0-9]{16,})';
 const KEY_SHAPED = new RegExp(
   [
-    '\\b(?:sk|pk|rk|re|fw|whsec)_[A-Za-z0-9_]{12,}',
-    '\\b(?:sk|pk)-[A-Za-z0-9-]{12,}',
+    `\\b(?:sk|pk|rk|re|fw|whsec)_(?:[A-Za-z0-9]{1,8}_)?${KEY_BODY}`,
+    `\\b(?:sk|pk)-(?:[A-Za-z0-9]{1,8}-)?${KEY_BODY}`,
     '\\bgh[pousr]_[A-Za-z0-9]{20,}',
     '\\bgithub_pat_[A-Za-z0-9_]{20,}',
     '\\bxox[abposr]-[A-Za-z0-9-]{10,}',
@@ -76,7 +82,9 @@ const QUOTED_ASSIGNMENT = new RegExp(
   `(["']?\\b${SECRET_NAME}["']?\\s*[:=]\\s*)(["'\`])([^"'\`\\s]{6,})\\2`,
   'gi',
 );
-const ENV_LINE = new RegExp(`^(\\s*(?:export\\s+)?${SECRET_NAME.replace('[A-Za-z0-9_]*', '[A-Z0-9_]*')}=)([^\\s#]{6,})`, 'gm');
+const SECRET_NAME_UPPER =
+  '[A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASSWD|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY)[A-Z0-9_]*';
+const ENV_LINE = new RegExp(`^(\\s*(?:export\\s+)?${SECRET_NAME_UPPER}=)([^\\s#]{6,})`, 'gm');
 
 /**
  * Names of this process's own settings whose values must never leave it.
@@ -85,11 +93,19 @@ const ENV_LINE = new RegExp(`^(\\s*(?:export\\s+)?${SECRET_NAME.replace('[A-Za-z
  */
 const SENSITIVE_ENV_NAME = /(KEY|TOKEN|SECRET|PASSWORD|DATABASE_URL)$/i;
 
+/**
+ * Below this, a setting's value is not treated as a secret. A placeholder
+ * like "change-me" would otherwise be blanked out of every ordinary comment
+ * and string that happens to contain those words.
+ */
+export const MIN_ENV_SECRET_LENGTH = 16;
+
 type Env = Record<string, string | undefined>;
 
 function sensitiveEnvValues(env: Env): string[] {
   return Object.entries(env)
-    .filter(([name, v]) => SENSITIVE_ENV_NAME.test(name) && typeof v === 'string' && v.length >= 8)
+    .filter(([name, v]) =>
+      SENSITIVE_ENV_NAME.test(name) && typeof v === 'string' && v.length >= MIN_ENV_SECRET_LENGTH)
     .map(([, v]) => v as string)
     // longest first, so a value that contains another is removed whole
     .sort((a, b) => b.length - a.length);
@@ -124,4 +140,55 @@ export function safeDiffParts(
         ? `--- ${f.filename} (${f.status}) [contents withheld: secret or settings file]`
         : `--- ${f.filename} (${f.status}, +${f.additions}/-${f.deletions})\n${f.patch ?? ''}`,
     );
+}
+
+
+/**
+ * Shapes that are a real credential wherever they appear: a private key
+ * block, a JWT, an AWS access key id, a provider key, a bearer token, or
+ * one of this process's own settings values.
+ *
+ * This is the check for text that must reach a model UNCHANGED — the source
+ * files the patch step quotes from. Redacting those would be worse than
+ * useless: the model copies its anchor text out of what it was shown, so an
+ * altered copy produces an anchor that matches nothing in the real file, the
+ * fix fails to apply, and nothing says why. So we do not alter that text. We
+ * refuse to send a file that carries a real credential, and say which file.
+ */
+export function findSecrets(text: string, env: Env = process.env): string[] {
+  const found: string[] = [];
+  const named: [string, RegExp][] = [
+    ['private key block', PRIVATE_KEY_BLOCK],
+    ['JSON web token', JWT],
+    ['provider API key', KEY_SHAPED],
+    ['bearer token', BEARER],
+    ['password in a connection URL', URL_PASSWORD],
+  ];
+  for (const [label, re] of named) {
+    re.lastIndex = 0;
+    if (re.test(text)) found.push(label);
+    re.lastIndex = 0;
+  }
+  if (sensitiveEnvValues(env).some((v) => text.includes(v))) {
+    found.push("one of Fixloop's own settings values");
+  }
+  return found;
+}
+
+export class SecretInSourceError extends Error {
+  constructor(readonly where: string, readonly kinds: string[]) {
+    super(
+      `Refusing to send ${where} to a model: it contains ${kinds.join(', ')}. ` +
+      `Fixloop does not alter source before sending it, because an altered copy ` +
+      `produces a fix that cannot be applied. Remove the credential from the ` +
+      `repository and the fix can go ahead.`,
+    );
+    this.name = 'SecretInSourceError';
+  }
+}
+
+/** Throws rather than altering the text. */
+export function assertNoSecrets(where: string, text: string, env: Env = process.env): void {
+  const kinds = findSecrets(text, env);
+  if (kinds.length > 0) throw new SecretInSourceError(where, kinds);
 }
