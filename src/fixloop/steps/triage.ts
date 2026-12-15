@@ -22,6 +22,7 @@ export async function triage(args: {
 }): Promise<Triage> {
   const call = await callNexus({
     step: 'triage',
+    incidentId: args.incidentId,
     json: true,
     maxTokens: 400,
     system: SYSTEM,

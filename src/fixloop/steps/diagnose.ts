@@ -33,6 +33,7 @@ export async function diagnose(args: {
 
   const call = await callNexus({
     step: 'diagnose',
+    incidentId: args.incidentId,
     json: true,
     maxTokens: 900,
     system: SYSTEM,

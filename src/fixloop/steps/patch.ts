@@ -35,6 +35,7 @@ export async function writePatch(args: {
   // Ultra-fast, named directly: this is the step the judges watch.
   const call = await callNexus({
     step: 'patch',
+    incidentId: args.incidentId,
     model: env.models.patch,
     json: true,
     maxTokens: 2000,
