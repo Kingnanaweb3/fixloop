@@ -3,8 +3,11 @@
  * result to the Fixloop app, which decides what happens next.
  *
  *   SITE_ID=... SHOP_URL=... FIXLOOP_URL=... npx tsx shopper/run.ts
+
+ * Optional: JOURNEY_JSON overrides how elements are found on this shop.
  */
 import { runShopperCheck } from './check';
+import { parseJourney } from '../src/lib/journey';
 
 function req(name: string): string {
   const v = process.env[name];
@@ -17,9 +20,18 @@ async function main() {
   const shopUrl = req('SHOP_URL');
   const fixloopUrl = req('FIXLOOP_URL');
 
-  const result = await runShopperCheck({ baseUrl: shopUrl });
+  // A site with its own recorded journey passes it as JSON; otherwise the
+  // shopper falls back to hooks, then to what a buyer would look for.
+  const journey = parseJourney(process.env['JOURNEY_JSON']);
+
+  const result = await runShopperCheck({ baseUrl: shopUrl, journey });
   console.log(`[shopper] ${result.status}` +
-    (result.status === 'fail' ? ` at ${result.failedStep}: ${result.errorText}` : ` in ${result.durationMs} ms`));
+    (result.status === 'fail'
+      ? ` at ${result.failedStep}: ${result.errorText}`
+      : ` in ${result.durationMs} ms`));
+  for (const [name, how] of Object.entries(result.foundBy)) {
+    console.log(`[shopper]   ${name}: found by ${how}`);
+  }
 
   const res = await fetch(`${fixloopUrl}/api/checks/report`, {
     method: 'POST',
