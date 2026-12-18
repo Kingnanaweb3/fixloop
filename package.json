@@ -10,7 +10,8 @@
     "db:push": "psql \"$DATABASE_URL\" -f db/schema.sql",
     "shopper": "tsx shopper/run.ts",
     "test": "tsx test/smoke.mts && tsx test/guards.mts",
-    "test:db": "tsx test/db.mts"
+    "test:db": "tsx test/db.mts",
+    "seed": "tsx scripts/seed-site.ts"
   },
   "dependencies": {
     "@octokit/rest": "^21.1.1",
