@@ -1,0 +1,45 @@
+name: Test shopper
+
+# Walks the shop like a buyer and reports to Fixloop, which decides what
+# happens next. Stops before payment, so it never places an order.
+#
+# GitHub's scheduler is best effort and often runs late, which is fine for
+# a watcher but is not the five minutes a paying customer would be sold.
+# Production runs on a worker; this is what keeps the demo site watched.
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+    inputs:
+      shop_url:
+        description: 'Override the shop URL for this run'
+        required: false
+
+concurrency:
+  group: shopper
+  cancel-in-progress: false
+
+jobs:
+  walk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Install the browser
+        run: npx playwright install --with-deps chromium
+
+      - name: Walk the shop
+        env:
+          SITE_ID: ${{ secrets.SITE_ID }}
+          SHOP_URL: ${{ github.event.inputs.shop_url || secrets.SHOP_URL }}
+          FIXLOOP_URL: ${{ secrets.FIXLOOP_URL }}
+          JOURNEY_JSON: ${{ secrets.JOURNEY_JSON }}
+        run: npm run shopper
