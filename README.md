@@ -111,6 +111,42 @@ since the first failure. It runs while the incident is open and freezes
 when a passing check resolves it. A bot block counts nothing, since only our
 checker was stopped.
 
+## Watching a shop that has no hooks
+
+`src/lib/journey.ts` lists, per element, the ways to find it: the site's
+`data-testid` hook first, then what a buyer would look for (a button that
+says "Add to cart", a link to /cart), then a last-resort selector. The
+walk reports which one found each element, so a shop quietly running on
+fallbacks is visible rather than assumed.
+
+Verified against the demo shop both ways — with hooks, and with every
+testid finder removed so the walk has only buyer-visible cues. Both pass,
+and bugs 04, 05 and 09 still fail at the right step in both modes.
+
+A site with its own recorded journey passes `JOURNEY_JSON`, merged over
+these defaults; anything it does not mention keeps the default list.
+
+## Registering a site
+
+Nothing is watched until a site exists:
+
+```bash
+npm run seed -- --name "Night Market" --url https://your-shop.vercel.app \
+  --repo Kingnanaweb3/night-market --owner you@example.com
+```
+
+It prints `SITE_ID=...` for the shopper. `POST /api/sites` does the same
+over HTTP; registering the same URL twice updates it.
+
+## Running the shopper on a schedule
+
+`.github/workflows/shopper.yml` walks the shop every five minutes and can
+be run by hand from the Actions tab for a demo. It needs four repository
+secrets: `SITE_ID`, `SHOP_URL`, `FIXLOOP_URL`, and `JOURNEY_JSON` if the
+shop needs its own journey. GitHub's scheduler is best effort and often
+runs late — fine for a watcher, not the five minutes a paying customer
+would be sold, which is why production belongs on a worker.
+
 ## Run it
 
 ```bash
