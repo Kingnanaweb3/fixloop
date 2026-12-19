@@ -11,7 +11,8 @@
     "shopper": "tsx shopper/run.ts",
     "test": "tsx test/smoke.mts && tsx test/guards.mts",
     "test:db": "tsx test/db.mts",
-    "seed": "tsx scripts/seed-site.ts"
+    "seed": "tsx scripts/seed-site.ts",
+    "migrate": "tsx scripts/migrate.ts"
   },
   "dependencies": {
     "@octokit/rest": "^21.1.1",
