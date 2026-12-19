@@ -110,6 +110,24 @@ async function handleNewIncident(
 }
 
 /**
+ * Some failures are about our access, not about the shop's code: the same
+ * attempt will fail identically however many times it is repeated.
+ */
+function isSetupProblem(message: string): boolean {
+  const m = message.toLowerCase();
+  return (
+    m.includes('resource not accessible') ||
+    m.includes('bad credentials') ||
+    m.includes('requires authentication') ||
+    m.includes('not accessible by personal access token') ||
+    m.includes('must have admin rights') ||
+    m.includes('401') && m.includes('unauthorized') ||
+    m.includes('invalid api key') ||
+    m.includes('permission')
+  );
+}
+
+/**
  * Up to MAX_FIX_ATTEMPTS tries per problem, then stop and tell the owner
  * what we found. Tries are counted per problem (same failing step, same
  * error shape) across incidents in the last 24 hours, so a break that comes
@@ -269,6 +287,24 @@ async function runFixLoop(
         // Budget ran out mid-attempt: leave no half-made fix open on GitHub.
         if (openPr !== undefined) await closeFixPr(site.repo_full_name, openPr);
         throw err;
+      }
+      // A token without rights, or a key that is not accepted, fails the same
+      // way every time. Trying twice more spends money to learn nothing and
+      // buries the real reason under "gave up after 3 attempts".
+      if (isSetupProblem(lastFailure)) {
+        if (openPr !== undefined) await closeFixPr(site.repo_full_name, openPr);
+        await stopIncident(
+          incidentId, 'needs_setup',
+          `Fixloop could not act on your repository: ${lastFailure}`,
+        );
+        await sendNotFixableEmail({
+          to: site.owner_email, siteName: site.name,
+          whatBroke: d.cause,
+          whoIsDown:
+            'Fixloop found the cause but could not open a pull request. ' +
+            `This is a setup problem, not a problem with your shop: ${lastFailure}`,
+        });
+        return `stopped: setup problem (${lastFailure})`;
       }
     }
   }
