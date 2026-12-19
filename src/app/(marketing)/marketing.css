@@ -68,7 +68,7 @@
   font: 500 1rem var(--sans); letter-spacing: -0.3px; cursor: pointer;
 }
 .m-cta:hover { background: #d9f96e; }
-.m-cta-note { margin-top: 0.8rem; font-size: 0.82rem; color: rgba(234, 243, 238, 0.5); }
+.m-cta-note { margin-top: 1.5rem; font-size: 0.82rem; color: rgba(234, 243, 238, 0.5); }
 
 /* real screenshots, fanned like a deck */
 .m-shots {
@@ -151,3 +151,96 @@
           padding: 2.4rem 0 1.4rem; color: var(--faint); font-size: 0.88rem; }
 
 .m :focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
+
+/* ---------- house craft: gloss, rings, floats, motion ---------- */
+/* Every surface gets a vertical gradient, a 1px inset top highlight and a
+   hairline inset ring. Same formula as the house style, run on this palette
+   instead of near-black. */
+
+.m-hero {
+  background:
+    radial-gradient(72% 42% at 50% -10%, rgba(204, 242, 78, 0.11), rgba(255, 255, 255, 0) 70%),
+    linear-gradient(180deg, #11392c 0%, #0b2a20 46%, #061a14 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10), inset 0 0 0 1px rgba(255, 255, 255, 0.05);
+  position: relative;
+}
+
+.m-card, .m-step, .m-tile, .m-fig {
+  background: linear-gradient(180deg, #ffffff, #fbfbf7 55%, #f2f3ec);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    inset 0 0 0 1px rgba(14, 31, 25, 0.07),
+    0 1px 2px rgba(14, 31, 25, 0.04);
+}
+.m-tile.lime {
+  background: linear-gradient(180deg, #e4fb8c, #ccf24e 52%, #b2d932);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7), inset 0 0 0 1px rgba(14, 31, 25, 0.1);
+}
+.m-plain {
+  background: linear-gradient(180deg, #11392c, #0b2a20 50%, #061a14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09), inset 0 0 0 1px rgba(255, 255, 255, 0.05);
+}
+.m-step .ai {
+  background: linear-gradient(180deg, #e4fb8c, #ccf24e 55%, #b2d932);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6);
+}
+
+/* tilted call to action, sitting in soft rings */
+.m-cta-wrap {
+  position: relative; display: inline-flex; justify-content: center;
+  margin-top: clamp(2rem, 1rem + 2.4vw, 3.1rem); margin-bottom: 54px; rotate: -5deg;
+}
+.m-ring {
+  position: absolute; top: 50%; left: 50%; translate: -50% -50%;
+  border-radius: 999px; border: 1px solid rgba(204, 242, 78, 0.16); pointer-events: none;
+}
+.m-ring.r1 { width: 260px; height: 92px; }
+.m-ring.r2 { width: 340px; height: 132px; border-color: rgba(204, 242, 78, 0.1); }
+.m-ring.r3 { width: 430px; height: 178px; border-color: rgba(204, 242, 78, 0.06); }
+.m-glow {
+  position: absolute; top: 50%; left: 50%; translate: -50% -50%;
+  width: 300px; height: 120px; border-radius: 999px; pointer-events: none;
+  background: radial-gradient(50% 50% at 50% 50%, rgba(204, 242, 78, 0.22), rgba(204, 242, 78, 0) 70%);
+}
+.m-cta-wrap .m-cta {
+  margin-top: 0; position: relative;
+  background: linear-gradient(180deg, #e4fb8c, #ccf24e 50%, #b2d932);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.75), 0 10px 30px rgba(204, 242, 78, 0.22);
+}
+.m-spark { position: absolute; pointer-events: none; color: var(--lime); }
+.m-spark.s1 { top: -14px; right: 16px; width: 14px; }
+.m-spark.s2 { bottom: -10px; left: 24px; width: 10px; opacity: 0.7; }
+@media (max-width: 560px) { .m-ring.r3 { display: none; } }
+
+/* objects floating in the gutters beside the headline */
+.m-float { position: absolute; pointer-events: none; translate: 0 var(--y, 0px); }
+.m-float.f1 { top: 20%; left: 5.5%; width: clamp(44px, 4.4vw, 66px); }
+.m-float.f2 { top: 37%; left: 11.5%; width: clamp(26px, 2.4vw, 36px); color: rgba(204, 242, 78, 0.72); }
+.m-float.f3 { top: 17%; right: 6%; width: clamp(38px, 3.8vw, 56px); }
+.m-float.f4 { top: 35%; right: 11.5%; width: clamp(32px, 3.2vw, 46px); }
+@media (max-width: 1180px) { .m-float.f2, .m-float.f4 { display: none; } }
+@media (max-width: 980px) { .m-float { display: none; } }
+
+/* reveal on scroll, reversible */
+html[data-js] .m [data-rv] { opacity: 0; }
+html[data-js] .m [data-rv='rise'] { translate: 0 20px; }
+html[data-js] .m [data-rv='card'] { translate: 0 42px; }
+html[data-js] .m [data-rv='tilt'] { translate: 0 18px; rotate: -8deg; }
+html[data-js] .m [data-rv='pop'] { scale: 0.6; }
+html[data-js] .m [data-rv].in {
+  opacity: 1; translate: 0 0; rotate: 0deg; scale: 1;
+  transition: opacity 0.62s ease, translate 0.62s cubic-bezier(0.2, 0.7, 0.3, 1),
+              rotate 0.62s cubic-bezier(0.2, 0.7, 0.3, 1), scale 0.5s cubic-bezier(0.34, 1.56, 0.64, 1);
+  transition-delay: var(--d, 0s);
+}
+html[data-js] .m .m-cta-wrap[data-rv].in { rotate: -5deg; }
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-js] .m [data-rv] { opacity: 1; translate: none; scale: 1; }
+  html[data-js] .m [data-rv='tilt'] { rotate: -5deg; }
+  .m-float { translate: none; }
+}
+
+.m-plain-lead { margin-top: 1rem; color: rgba(234, 243, 238, 0.72); max-width: 54ch; line-height: 1.65; }
+
+.m-tile.lime p { color: #2c4a1a; }
