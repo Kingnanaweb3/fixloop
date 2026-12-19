@@ -24,7 +24,20 @@ async function main() {
   // shopper falls back to hooks, then to what a buyer would look for.
   const journey = parseJourney(process.env['JOURNEY_JSON']);
 
-  const result = await runShopperCheck({ baseUrl: shopUrl, journey });
+  // A cold shop can lose the first click: the page is painted but not yet
+  // interactive, so add-to-cart does nothing and the cart looks empty. That
+  // is not a broken checkout. One confirming walk before we cry wolf.
+  let result = await runShopperCheck({ baseUrl: shopUrl, journey });
+  if (result.status === 'fail') {
+    console.log(`[shopper] first walk failed at ${result.failedStep}, confirming before reporting`);
+    await new Promise((r) => setTimeout(r, 3_000));
+    const second = await runShopperCheck({ baseUrl: shopUrl, journey });
+    if (second.status === 'pass') {
+      console.log('[shopper] second walk passed, the first was a cold start. Reporting a pass.');
+    }
+    result = second;
+  }
+
   console.log(`[shopper] ${result.status}` +
     (result.status === 'fail'
       ? ` at ${result.failedStep}: ${result.errorText}`

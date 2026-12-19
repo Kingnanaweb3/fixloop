@@ -57,13 +57,85 @@ export async function diagnose(args: {
     throw new Error(`Diagnosis named no existing file: ${JSON.stringify(parsed.suspectFiles)}`);
   }
 
+  const suspectFiles = suspects.slice(0, 3);
+
+  // The first pass only ever saw paths and diffs, never whole files, so it
+  // can name a field or function that does not exist. Read what it pointed
+  // at and make it answer again against the real thing.
+  const grounded = parsed.fixable && suspectFiles.length > 0
+    ? await confirmCause({
+        incidentId: args.incidentId,
+        failedStep: args.failedStep,
+        errorText: args.errorText,
+        proposedCause: parsed.cause,
+        sources: await loadSuspectSources(args.repoFullName, suspectFiles),
+      })
+    : { cause: parsed.cause, grounded: true as const };
+
+  if (!grounded.grounded) {
+    return {
+      cause: grounded.cause,
+      suspectFiles,
+      suspectCommitSha: parsed.suspectCommitSha ?? undefined,
+      fixable: false,
+      reasonIfNot: grounded.cause,
+    };
+  }
+
   return {
-    cause: parsed.cause,
-    suspectFiles: suspects.slice(0, 3),
+    cause: grounded.cause,
+    suspectFiles,
     suspectCommitSha: parsed.suspectCommitSha ?? undefined,
     fixable: parsed.fixable,
     reasonIfNot: parsed.reasonIfNot,
   };
+}
+
+const CONFIRM_SYSTEM = `You are checking whether a proposed cause is true of real code.
+You get the failure, a proposed cause, and the full text of the suspect files.
+Answer in JSON only:
+{ "grounded": true, "cause": "one sentence, technical" }
+or
+{ "grounded": false, "cause": "what the evidence does not support" }
+
+Rules:
+- Set grounded true only if every claim in the proposed cause is visible in
+  the files you were given. Check names character for character: a field,
+  function or import that is not in the text does not exist.
+- If the proposed cause is nearly right, correct it and keep grounded true.
+- If the files do not show any fault that explains the failure, set grounded
+  false. Saying you cannot find it is a correct answer. Never invent a cause.`;
+
+/** Second pass: the cause has to survive contact with the real files. */
+async function confirmCause(args: {
+  incidentId: string;
+  failedStep: string;
+  errorText: string;
+  proposedCause: string;
+  sources: Record<string, string>;
+}): Promise<{ cause: string; grounded: boolean }> {
+  const sources = Object.entries(args.sources)
+    .map(([path, text]) => `=== ${path} ===\n${text}`)
+    .join('\n\n');
+
+  const call = await callNexus({
+    step: 'diagnose',
+    incidentId: args.incidentId,
+    json: true,
+    maxTokens: 900,
+    system: CONFIRM_SYSTEM,
+    user: redact(
+      `FAILURE\nstep: ${args.failedStep}\nerror: ${args.errorText}\n\n` +
+      `PROPOSED CAUSE\n${args.proposedCause}\n\nFILES\n${sources}`,
+    ),
+  });
+  await recordCall(call, { incidentId: args.incidentId });
+
+  const parsed = JSON.parse(call.text) as { grounded?: boolean; cause?: string };
+  if (typeof parsed.grounded !== 'boolean' || !parsed.cause) {
+    throw new Error(`Confirmation returned an unusable answer: ${call.text.slice(0, 300)}`);
+  }
+  return { cause: parsed.cause, grounded: parsed.grounded };
 }
 
 export async function loadSuspectSources(
