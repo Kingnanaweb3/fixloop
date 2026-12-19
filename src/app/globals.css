@@ -21,8 +21,8 @@
   --amber: #f0b65a;
   --red: #f2706a;
 
-  --sans: var(--font-sans), -apple-system, system-ui, sans-serif;
-  --mono: var(--font-mono), ui-monospace, "SF Mono", monospace;
+  --sans: var(--font-sans, ui-sans-serif), -apple-system, system-ui, sans-serif;
+  --mono: var(--font-mono, ui-monospace), "SF Mono", monospace;
 
   --r-panel: 14px;
   --r-inner: 10px;

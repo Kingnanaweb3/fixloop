@@ -13,8 +13,11 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
-      <body className={`${sans.variable} ${mono.variable}`}>
+    // The font variables must sit on :root, because globals.css builds
+    // --sans and --mono there. On <body> they resolve to nothing and the
+    // whole font shorthand goes invalid, which falls back to a serif.
+    <html lang="en" className={`${sans.variable} ${mono.variable}`}>
+      <body>
         <div className="shell">
           <nav className="side">
             <div className="brand"><span className="brand-dot" aria-hidden="true" />Fixloop</div>
