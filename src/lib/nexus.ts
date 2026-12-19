@@ -120,9 +120,20 @@ export async function callNexus(opts: CallOpts): Promise<CallResult> {
   });
 
   const latencyMs = Date.now() - started;
-  const text = res.choices[0]?.message?.content;
+  const choice = res.choices[0];
+  const text = choice?.message?.content;
   if (!text) {
-    throw new Error(`Nexus returned no content for step "${opts.step}" (model ${requestedModel})`);
+    // A reasoning model can spend the whole budget thinking and return an
+    // empty content field. Say which it was, so this is never a guess again.
+    const reasoning = (choice?.message as { reasoning_content?: string } | undefined)?.reasoning_content;
+    const detail = [
+      `finish_reason=${choice?.finish_reason ?? 'none'}`,
+      `completion_tokens=${res.usage?.completion_tokens ?? 0}`,
+      `reasoning_chars=${reasoning?.length ?? 0}`,
+    ].join(' ');
+    throw new Error(
+      `Nexus returned no content for step "${opts.step}" (model ${requestedModel}): ${detail}`,
+    );
   }
 
   // Nexus Auto resolves "auto" to a real model and reports it back on the

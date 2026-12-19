@@ -37,7 +37,10 @@ export async function writePatch(args: {
     incidentId: args.incidentId,
     model: env.models.patch,
     json: true,
-    maxTokens: 2000,
+    // The Ultra-fast router serves a reasoning model: it spends tokens
+    // thinking before it writes anything, so a budget sized for the diff
+    // alone comes back empty.
+    maxTokens: 8000,
     system: SYSTEM,
     // Verbatim: the model's anchors are copied out of this text and must
     // match the real file character for character.
