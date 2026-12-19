@@ -1,5 +1,5 @@
 {
-  "servedModel": "accounts/fireworks/models/rune",
+  "servedModel": "glm-5p3-flash",
   "latencyMs": 180,
   "promptTokens": 420,
   "cachedTokens": 0,

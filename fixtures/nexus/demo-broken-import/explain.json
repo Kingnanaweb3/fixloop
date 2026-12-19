@@ -1,5 +1,5 @@
 {
-  "servedModel": "accounts/fireworks/models/llama-v3p3-70b-instruct",
+  "servedModel": "glm-5p3-flash",
   "latencyMs": 390,
   "promptTokens": 180,
   "cachedTokens": 0,

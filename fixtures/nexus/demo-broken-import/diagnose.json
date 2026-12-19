@@ -1,5 +1,5 @@
 {
-  "servedModel": "accounts/fireworks/models/llama-v3p3-70b-instruct",
+  "servedModel": "deepseek-v4p1-flash-1214-ultrafast",
   "latencyMs": 2140,
   "promptTokens": 8600,
   "cachedTokens": 6200,

@@ -25,12 +25,12 @@ assert.equal(changedLines(edits), 4);
 assert.match(renderDiff(edits), /^--- src\/lib\/price\.ts/);
 
 // cost maths, and the savings number shown on screen
-const rune = rateFor('accounts/fireworks/models/rune');
-const c = costUsd(rune, 1_000_000, 0, 0);
-assert.equal(Number(c.toFixed(6)), rune.in);
-const cached = costUsd(rune, 1_000_000, 1_000_000, 0);
+const cheap = rateFor('accounts/fireworks/models/glm-5p3-flash');
+const c = costUsd(cheap, 1_000_000, 0, 0);
+assert.equal(Number(c.toFixed(6)), cheap.in);
+const cached = costUsd(cheap, 1_000_000, 1_000_000, 0);
 assert.ok(cached < c, 'cached input must cost less than fresh input');
-assert.ok(costUsd(BASELINE_RATE, 1000, 0, 1000) > costUsd(rune, 1000, 0, 1000),
+assert.ok(costUsd(BASELINE_RATE, 1000, 0, 1000) > costUsd(cheap, 1000, 0, 1000),
   'baseline must cost more than the open model, or the savings claim is backwards');
 
 // signed approval links

@@ -1,7 +1,7 @@
 import OpenAI from 'openai';
 import { env } from './env';
 import { query } from './db';
-import { BASELINE_RATE, RATES, costUsd, rateFor } from './prices';
+import { BASELINE_RATE, RATES, costUsd, normalizeModelId, rateFor } from './prices';
 import { loadFixture, fixturePath, type Fixture } from './replay';
 import { assertUnderDailyCap } from './guards';
 import { assertNoSecrets, redact } from './secrets';
@@ -59,7 +59,8 @@ function priceCall(
           promptTokens: number; cachedTokens: number; completionTokens: number;
           latencyMs: number; replayed: boolean },
 ): CallResult {
-  const priced = RATES[opts.servedModel] ? opts.servedModel : opts.requestedModel;
+  const priced = RATES[normalizeModelId(opts.servedModel)]
+    ? opts.servedModel : opts.requestedModel;
   const rate = rateFor(priced);
   return {
     text: opts.text,
