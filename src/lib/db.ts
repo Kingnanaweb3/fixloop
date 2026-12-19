@@ -38,3 +38,33 @@ export async function maybeOne<T extends QueryResultRow>(
   }
   return rows[0] ?? null;
 }
+
+export type Q = <T extends QueryResultRow>(sql: string, params?: unknown[]) => Promise<T[]>;
+
+/**
+ * Run fn inside one transaction on one connection. Rolls back and rethrows
+ * on any error, so a half-written incident never stays behind.
+ */
+export async function tx<T>(fn: (q: Q) => Promise<T>): Promise<T> {
+  const client = await getPool().connect();
+  try {
+    await client.query('begin');
+    const q: Q = async (sql, params = []) => (await client.query(sql, params)).rows;
+    const out = await fn(q);
+    await client.query('commit');
+    return out;
+  } catch (err) {
+    await client.query('rollback');
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+/** For tests and scripts: close the pool so the process can exit. */
+export async function closePool(): Promise<void> {
+  if (pool) {
+    await pool.end();
+    pool = undefined;
+  }
+}

@@ -3,6 +3,8 @@ import { env } from './env';
 import { query } from './db';
 import { BASELINE_RATE, RATES, costUsd, rateFor } from './prices';
 import { loadFixture, fixturePath, type Fixture } from './replay';
+import { assertUnderDailyCap } from './guards';
+import { assertNoSecrets, redact } from './secrets';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
@@ -33,6 +35,15 @@ export type CallResult = {
 
 export type CallOpts = {
   step: Step;
+  /** Required: the daily spend cap is checked against this incident's site. */
+  incidentId: string;
+  /**
+   * The prompt carries source the model must quote back character for
+   * character (the patch step). Its text is sent UNALTERED: redacting it
+   * would give the model anchors that match nothing in the real file. The
+   * secrets check becomes a refusal instead — see assertNoSecrets.
+   */
+  verbatim?: boolean;
   system: string;
   user: string;
   maxTokens?: number;
@@ -72,11 +83,27 @@ function priceCall(
 export async function callNexus(opts: CallOpts): Promise<CallResult> {
   const requestedModel = opts.model ?? env.models[opts.step];
 
+  // The secrets gate, at the one call path so no step can forget it.
+  // A verbatim prompt is never altered: it is refused if it carries a real
+  // credential, and otherwise sent exactly as written.
+  const system = redact(opts.system);
+  let user: string;
+  if (opts.verbatim) {
+    assertNoSecrets(`the ${opts.step} step's source`, opts.user);
+    user = opts.user;
+  } else {
+    user = redact(opts.user);
+  }
+
   if (env.nexusMode === 'replay') {
     const f = await loadFixture(env.scenario, opts.step);
     console.warn(`[nexus] REPLAY ${opts.step} from fixture (${env.scenario}) — not a live call`);
     return priceCall({ ...f, step: opts.step, requestedModel, replayed: true });
   }
+
+  // Only a live call spends money, so the budget is checked here rather than
+  // above: replay mode needs no database round trip per step.
+  await assertUnderDailyCap(opts.incidentId);
 
   const started = Date.now();
 
@@ -86,8 +113,8 @@ export async function callNexus(opts: CallOpts): Promise<CallResult> {
     max_tokens: opts.maxTokens ?? 2048,
     ...(opts.json ? { response_format: { type: 'json_object' as const } } : {}),
     messages: [
-      { role: 'system', content: opts.system },
-      { role: 'user', content: opts.user },
+      { role: 'system', content: system },
+      { role: 'user', content: user },
     ],
   });
 
@@ -141,15 +168,5 @@ export async function recordCall(
   );
 }
 
-/** Daily spend guard, per site. Stops a hard bug from eating the budget. */
-export async function spentTodayCents(siteId: string): Promise<number> {
-  const rows = await query<{ cents: string }>(
-    `select coalesce(sum(mc.cost_usd), 0) * 100 as cents
-       from model_calls mc
-       join incidents i on i.id = mc.incident_id
-      where i.site_id = $1
-        and mc.created_at >= date_trunc('day', now())`,
-    [siteId],
-  );
-  return Number(rows[0]?.cents ?? 0);
-}
+// The daily spend guard lives in guards.ts and runs inside callNexus.
+export { spentTodayCents } from './guards';

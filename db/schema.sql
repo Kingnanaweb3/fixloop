@@ -104,3 +104,30 @@ create table if not exists deployments (
   state           text,
   created_at      timestamptz not null default now()
 );
+
+-- Error feed, orders-lost counter and guards (Dec 15). Safe to re-run on a
+-- database made by the schema above.
+
+-- Per-site order rate for the orders-lost counter. 12 an hour is the demo
+-- shop's rate; a real site sets its own.
+alter table sites add column if not exists orders_per_hour numeric(8,2) not null default 12;
+
+-- Every failed check belongs to the incident it was part of, so the feed can
+-- show each failure under its incident.
+alter table checks add column if not exists incident_id uuid references incidents(id) on delete set null;
+create index if not exists checks_incident on checks (incident_id);
+
+alter table incidents add column if not exists failed_step    text;
+alter table incidents add column if not exists last_error     text;
+alter table incidents add column if not exists fail_count     int not null default 0;
+alter table incidents add column if not exists last_failed_at timestamptz;
+-- Same failing step + same error shape = same problem, across incidents.
+-- The 3-tries guard counts attempts per problem, not per incident.
+alter table incidents add column if not exists problem_key    text;
+-- Why Fixloop stopped on its own:
+-- daily_spend_cap | tries_used | approval_timeout | null.
+alter table incidents add column if not exists stop_reason    text;
+-- The error as the problem key saw it, so a key that lumped two different
+-- breaks together can be seen rather than guessed at.
+alter table incidents add column if not exists problem_note   text;
+create index if not exists incidents_problem on incidents (site_id, problem_key, opened_at desc);

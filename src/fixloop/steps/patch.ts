@@ -1,6 +1,5 @@
 import { callNexus, recordCall } from '@/lib/nexus';
 import { env } from '@/lib/env';
-import { redact } from '@/lib/secrets';
 import type { Diagnosis, FileEdit, Patch } from '../types';
 
 const SYSTEM = `You write the smallest code change that fixes one broken checkout.
@@ -35,11 +34,15 @@ export async function writePatch(args: {
   // Ultra-fast, named directly: this is the step the judges watch.
   const call = await callNexus({
     step: 'patch',
+    incidentId: args.incidentId,
     model: env.models.patch,
     json: true,
     maxTokens: 2000,
     system: SYSTEM,
-    user: redact(`CAUSE\n${args.diagnosis.cause}\n\nFILES\n${sources}${retry}`),
+    // Verbatim: the model's anchors are copied out of this text and must
+    // match the real file character for character.
+    verbatim: true,
+    user: `CAUSE\n${args.diagnosis.cause}\n\nFILES\n${sources}${retry}`,
   });
   await recordCall(call, { incidentId: args.incidentId, fixAttemptId: args.fixAttemptId });
 

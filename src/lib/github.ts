@@ -1,6 +1,6 @@
 import { Octokit } from '@octokit/rest';
 import { env } from './env';
-import { assertNotSecret, redact } from './secrets';
+import { assertNotSecret, redact, safeDiffParts } from './secrets';
 
 let kit: Octokit | undefined;
 function gh(): Octokit {
@@ -54,10 +54,9 @@ export async function recentCommits(repoFullName: string, limit = 5) {
 export async function commitDiff(repoFullName: string, sha: string): Promise<string> {
   const { owner, repo } = split(repoFullName);
   const res = await gh().repos.getCommit({ owner, repo, ref: sha });
-  const parts = (res.data.files ?? [])
-    .filter((f) => !!f.filename && !f.patch?.startsWith('Binary'))
-    .map((f) => `--- ${f.filename} (${f.status}, +${f.additions}/-${f.deletions})\n${f.patch ?? ''}`);
-  return redact(parts.join('\n\n'));
+  // Secret and settings files are dropped by path here, before any of their
+  // text is joined into what the diagnose step sends.
+  return redact(safeDiffParts(res.data.files ?? []).join('\n\n'));
 }
 
 /**

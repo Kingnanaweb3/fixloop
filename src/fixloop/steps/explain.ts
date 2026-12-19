@@ -16,6 +16,7 @@ export async function explainToOwner(args: {
 }): Promise<{ whatBroke: string; whatTheFixDoes: string }> {
   const call = await callNexus({
     step: 'explain',
+    incidentId: args.incidentId,
     json: true,
     maxTokens: 250,
     system: SYSTEM,
