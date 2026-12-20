@@ -5,7 +5,7 @@ import { one, query } from './db';
  * A guard decided Fixloop must stop on its own. Not a crash: the incident
  * records the reason and the owner is told, in plain words.
  */
-export type StopReason = 'daily_spend_cap' | 'tries_used' | 'approval_timeout' | 'needs_setup';
+export type StopReason = 'daily_spend_cap' | 'tries_used' | 'approval_timeout' | 'needs_setup' | 'stale_run';
 
 export class GuardStop extends Error {
   constructor(readonly reason: StopReason, message: string) {

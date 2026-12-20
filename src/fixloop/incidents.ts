@@ -80,6 +80,29 @@ export async function recordFailure(args: {
       }
     }
 
+    // A fix runs inside a serverless function that can be killed mid-flight:
+    // the request times out, the attempt stays 'running' and the incident
+    // stays 'fixing' forever, because nothing is left alive to finish it.
+    // Reclaim it so the shop is not stuck behind a run that already died.
+    if (open && open.status === 'fixing') {
+      const stuckMinutes =
+        (Date.now() - new Date(open.last_failed_at ?? open.opened_at).getTime()) / 60_000;
+      if (stuckMinutes >= 15) {
+        await q(
+          `update fix_attempts
+              set status = 'failed',
+                  explanation = coalesce(explanation, $2)
+            where incident_id = $1 and status = 'running'`,
+          [open.id, 'Abandoned: the run was interrupted before it finished.'],
+        );
+        await q(
+          `update incidents set status = 'gave_up', stop_reason = 'stale_run' where id = $1`,
+          [open.id],
+        );
+        open = undefined;
+      }
+    }
+
     // A setup problem is the operator's to fix, and they may have fixed it
     // since. Holding the incident closed forever means granting the access
     // never un-sticks anything, so let a new failure try again.
