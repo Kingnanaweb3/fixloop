@@ -37,13 +37,17 @@ export async function listDeployments(limit = 20): Promise<Deployment[]> {
 /** The preview build for a branch, once Vercel has finished it. */
 export async function waitForBranchPreview(
   branch: string,
-  timeoutMs = 180_000,
+  timeoutMs = 300_000,
 ): Promise<Deployment> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const all = await listDeployments(20);
+    // Vercel reports a branch deployment with target null, not 'preview', so
+    // asking for 'preview' never matched and the gate failed on previews that
+    // were sitting there built and ready. Anything on this branch that is not
+    // production is the preview we asked for.
     const match = all.find(
-      (d) => d.target === 'preview' && d.meta?.['githubCommitRef'] === branch,
+      (d) => d.target !== 'production' && d.meta?.['githubCommitRef'] === branch,
     );
     if (match?.readyState === 'READY') return match;
     if (match?.readyState === 'ERROR') {
