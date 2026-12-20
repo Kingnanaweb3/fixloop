@@ -1,4 +1,4 @@
-# Fixloop — backend
+# Fixloop
 
 Auto-Repair for Web Apps. Watches a live site, fixes what breaks, waits for
 the owner's approval.
@@ -10,8 +10,9 @@ Built for the Fireworks Ultra-fast Buildathon, Dec 14–21 2026.
 | Step | Where | AI |
 |---|---|---|
 | Spot | `shopper/check.ts` | no |
-| Confirm and sort | `src/fixloop/steps/triage.ts` | Rune |
+| Confirm and sort | `src/fixloop/steps/triage.ts` | GLM 5.3 Flash |
 | Find the cause | `src/fixloop/steps/diagnose.ts` | Nexus Auto |
+| Check the cause against the real files | `src/fixloop/steps/diagnose.ts` | Ultra-fast |
 | Write the change | `src/fixloop/steps/patch.ts` | Ultra-fast, named directly |
 | Safety gate | `src/fixloop/steps/gate.ts` | **no — on purpose** |
 | Explain | `src/fixloop/steps/explain.ts` | cheap open model |
@@ -178,3 +179,84 @@ SITE_ID=... SHOP_URL=... FIXLOOP_URL=http://localhost:3000 npm run shopper
   step must keep naming DeepSeek V4.1 Flash itself.
 - Every rate in `src/lib/prices.ts` — `PLACEHOLDER_RATES` is still `true`,
   and a wrong rate is a wrong claim on screen.
+
+## What we actually measured
+
+Every figure below came off this build. Nothing is estimated, and nothing is
+replayed — `totals.live` is `true` on each of these incidents.
+
+**Speed, measured from Lagos on 19 Dec.** 485 tokens a second on the
+Ultra-fast router against 209 on Standard for the same prompt, so 2.3x. The
+earlier plan said "1,200+ tokens a second"; that was never our measurement and
+it is not claimed anywhere in this repo.
+
+**Nexus Auto picks Ultra-fast by itself.** Asking for `model: "auto"` was
+served by `deepseek-v4p1-flash-1214-ultrafast`. Naming the plain model instead
+of the router gets you Standard speed, which is the trap worth knowing about.
+
+**Cost of a real incident**, against Kimi K3.1 Pro Ultra-fast as the baseline —
+chosen because it is the priciest model on Fireworks' own public price page, so
+the comparison can be checked rather than taken on trust.
+
+| Incident | AI time | Cost | Baseline | Cheaper by |
+|---|---|---|---|---|
+| Checkout typo (3 attempts) | 4.61 s | $0.004477 | $0.052134 | 11.6x |
+| Cart total NaN | 3.02 s | $0.003184 | $0.046305 | 14.5x |
+
+Models Nexus served across those runs: `glm-5p3-flash` for triage,
+`glm-5p3` for the first diagnosis pass, and
+`deepseek-v4p1-flash-1214-ultrafast` for grounding and for writing the diff.
+
+## What testing found, including the bad parts
+
+These were all found by running the thing against a real shop, not by reading
+the code. They are listed because a reviewer deserves to know how it failed,
+not only that it now works.
+
+**The patch step had never once worked.** It returned empty content on every
+call. The Ultra-fast router serves a reasoning model: it spends tokens
+thinking before it writes anything, and a 2,000 token budget was being used up
+before the diff started. The error said only "no content", which told us
+nothing. It now has 8,000 tokens, and an empty response reports
+`finish_reason`, the completion token count and whether reasoning was present.
+
+**It raised an incident on a shop that was not broken.** The first walk
+clicked add-to-cart before the page was interactive, so the cart looked empty
+and checkout looked broken. The shopper now walks a second time before it
+reports a failure. This caught a cold start the same night.
+
+**The diagnosis invented a cause.** It was given file *paths* and commit
+*diffs* but never file *contents*, so it asserted a field name that exists
+nowhere in the shop, and then tried three times to patch a bug that did not
+exist. A second pass now reads the files the first pass accused and has to
+confirm the cause against them, with "I cannot find it" as a permitted answer.
+On the next real break it named the exact typo, `router.push('/chekout')`.
+
+**One given-up incident blocked the whole shop.** Failures were matched to an
+open incident by site alone, so once an incident gave up it absorbed every
+later break on that site, including breaks at a different step with a
+different error. Matching is now on the problem key.
+
+**A setup problem burned all three tries.** A token without write rights fails
+identically every time. It now stops on the first attempt and says so.
+
+## What it cannot do
+
+- It cannot fix your host being down, your database being down, or your
+  payment provider rejecting cards. It names who is down and stops.
+- It needs your code. A shop on a hosted platform can be watched, but there is
+  nothing for Fixloop to change.
+- **It cannot see anything that only breaks after payment.** The test shopper
+  stops at the payment form and never places an order, so a bug in the order
+  API is invisible to it. One of our ten planted bugs is exactly this, and it
+  is a miss, by design.
+- It will not always get the cause right, and some fixes fail the gate. Both
+  are reported rather than hidden.
+- It never touches payment or customer data. It reads code and error logs.
+
+## A note on the scheduler
+
+`.github/workflows/shopper.yml` runs the shopper every five minutes. On a free
+public repository GitHub ran it **once in nine hours** rather than the ~110
+times that implies, so Actions is documented here as the production path but
+is not a dependable watcher. For the demo the shopper is run directly.
