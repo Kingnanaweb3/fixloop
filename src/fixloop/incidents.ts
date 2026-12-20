@@ -85,9 +85,15 @@ export async function recordFailure(args: {
     // stays 'fixing' forever, because nothing is left alive to finish it.
     // Reclaim it so the shop is not stuck behind a run that already died.
     if (open && open.status === 'fixing') {
-      const stuckMinutes =
-        (Date.now() - new Date(open.last_failed_at ?? open.opened_at).getTime()) / 60_000;
-      if (stuckMinutes >= 15) {
+      // Measure from when the run itself started, not from the incident's
+      // last failure: every new check bumps that, so the clock would reset
+      // on each pass and the stuck run would never be reclaimed.
+      const [stuck] = await q<{ minutes: number }>(
+        `select extract(epoch from (now() - min(created_at))) / 60 as minutes
+           from fix_attempts where incident_id = $1 and status = 'running'`,
+        [open.id],
+      );
+      if (stuck?.minutes !== undefined && stuck.minutes !== null && Number(stuck.minutes) >= 15) {
         await q(
           `update fix_attempts
               set status = 'failed',
