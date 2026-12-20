@@ -27,16 +27,24 @@ export type Deployment = {
   meta?: Record<string, string>;
 };
 
-export async function listDeployments(limit = 20): Promise<Deployment[]> {
+/**
+ * Deployments for one project. The project has to be passed in: a single
+ * VERCEL_PROJECT_ID is Fixloop's own id, and asking it for a watched shop's
+ * branch builds silently returns the wrong project's deployments forever.
+ */
+export async function listDeployments(limit = 20, projectId?: string): Promise<Deployment[]> {
   const res = await vercel<{ deployments: Deployment[] }>(
-    `/v6/deployments?projectId=${env.vercelProjectId}&limit=${limit}`,
+    `/v6/deployments?projectId=${projectId ?? env.vercelProjectId}&limit=${limit}`,
   );
   return res.deployments;
 }
 
 /** One look for a branch's preview build. Returns undefined if there is none yet. */
-export async function findBranchPreview(branch: string): Promise<Deployment | undefined> {
-  const all = await listDeployments(20);
+export async function findBranchPreview(
+  branch: string,
+  projectId?: string,
+): Promise<Deployment | undefined> {
+  const all = await listDeployments(20, projectId);
   return all.find(
     (d) => d.target !== 'production' && d.meta?.['githubCommitRef'] === branch,
   );
@@ -46,10 +54,11 @@ export async function findBranchPreview(branch: string): Promise<Deployment | un
 export async function waitForBranchPreview(
   branch: string,
   timeoutMs = 300_000,
+  projectId?: string,
 ): Promise<Deployment> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    const all = await listDeployments(20);
+    const all = await listDeployments(20, projectId);
     // Vercel reports a branch deployment with target null, not 'preview', so
     // asking for 'preview' never matched and the gate failed on previews that
     // were sitting there built and ready. Anything on this branch that is not
@@ -66,14 +75,17 @@ export async function waitForBranchPreview(
   throw new Error(`No ready preview for "${branch}" within ${timeoutMs / 1000}s`);
 }
 
-export async function lastGoodProduction(): Promise<Deployment> {
-  const all = await listDeployments(40);
+export async function lastGoodProduction(projectId?: string): Promise<Deployment> {
+  const all = await listDeployments(40, projectId);
   const good = all.find((d) => d.target === 'production' && d.readyState === 'READY');
   if (!good) throw new Error('No ready production deployment to roll back to');
   return good;
 }
 
 /** Roll production back to a known-good build. Seconds, no new code. */
-export async function rollbackTo(deploymentId: string): Promise<void> {
-  await vercel(`/v9/projects/${env.vercelProjectId}/rollback/${deploymentId}`, { method: 'POST' });
+export async function rollbackTo(deploymentId: string, projectId?: string): Promise<void> {
+  await vercel(
+    `/v9/projects/${projectId ?? env.vercelProjectId}/rollback/${deploymentId}`,
+    { method: 'POST' },
+  );
 }

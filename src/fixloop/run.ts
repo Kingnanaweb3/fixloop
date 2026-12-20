@@ -17,6 +17,7 @@ import type { GateCheck } from './types';
 type Site = {
   id: string; name: string; url: string; repo_full_name: string;
   owner_email: string; backup_approver_email: string | null;
+  vercel_project_id: string | null;
   auto_undo_enabled: boolean; daily_spend_cap_cents: number;
   orders_per_hour: string;
 };
@@ -311,7 +312,7 @@ export async function approveFix(fixAttemptId: string): Promise<string> {
   );
 
   // Remember where to go back to BEFORE we change anything.
-  const lastGood = await lastGoodProduction();
+  const lastGood = await lastGoodProduction(site.vercel_project_id ?? undefined);
   const sha = await mergeFixPr(site.repo_full_name, fix.pr_number);
 
   await query(`update fix_attempts set status='approved' where id=$1`, [fixAttemptId]);
@@ -366,7 +367,11 @@ export async function watchAndUndo(args: {
     return 'still broken and the one automatic undo is used, waiting for the owner';
   }
 
-  await rollbackTo(args.rollbackTarget);
+  const rollbackSite = await one<{ vercel_project_id: string | null }>(
+    `select s.vercel_project_id from sites s join incidents i on i.site_id = s.id where i.id = $1`,
+    [args.incidentId],
+  );
+  await rollbackTo(args.rollbackTarget, rollbackSite.vercel_project_id ?? undefined);
   await query(`update fix_attempts set status='rolled_back' where id=$1`, [args.fixAttemptId]);
   await query(`update incidents set status='gave_up', auto_undo_used=true where id=$1`,
     [args.incidentId]);

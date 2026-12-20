@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { findBranchPreview } from '@/lib/vercel';
+import { one } from '@/lib/db';
 
 export const runtime = 'nodejs';
 
@@ -9,10 +10,18 @@ export const runtime = 'nodejs';
  * request is what used to kill the function at 300 seconds.
  */
 export async function GET(req: Request) {
-  const branch = new URL(req.url).searchParams.get('branch');
-  if (!branch) return NextResponse.json({ error: 'branch is required' }, { status: 400 });
+  const params = new URL(req.url).searchParams;
+  const branch = params.get('branch');
+  const siteId = params.get('siteId');
+  if (!branch || !siteId) {
+    return NextResponse.json({ error: 'branch and siteId are required' }, { status: 400 });
+  }
 
-  const found = await findBranchPreview(branch);
+  // The shop is its own Vercel project, not Fixloop's.
+  const site = await one<{ vercel_project_id: string | null }>(
+    `select vercel_project_id from sites where id = $1`, [siteId],
+  );
+  const found = await findBranchPreview(branch, site.vercel_project_id ?? undefined);
   if (!found) return NextResponse.json({ branch, state: 'none', url: null });
   return NextResponse.json({
     branch,

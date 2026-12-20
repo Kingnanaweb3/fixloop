@@ -94,7 +94,8 @@ async function runPendingGate(args: {
   let previewUrl: string | undefined;
   while (Date.now() < deadline) {
     const look = await fetch(
-      `${args.fixloopUrl}/api/preview?branch=${encodeURIComponent(pending.branch)}`,
+      `${args.fixloopUrl}/api/preview?siteId=${args.siteId}` +
+        `&branch=${encodeURIComponent(pending.branch)}`,
     );
     const got = (await look.json()) as { state: string; url: string | null };
     if (got.url) { previewUrl = got.url; break; }
