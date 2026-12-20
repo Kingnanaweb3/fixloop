@@ -65,17 +65,30 @@ export async function sendNotFixableEmail(args: {
   siteName: string;
   whatBroke: string;
   whoIsDown: string;
+  /**
+   * 'external' means nothing in the shop's code can help: the host, database
+   * or payment provider is down. 'setup' means Fixloop itself lacks the
+   * access it needs, which is our problem and not the shop's. Saying the
+   * first when we mean the second sends the owner hunting in the wrong place.
+   */
+  reason?: 'external' | 'setup';
 }): Promise<void> {
+  const isSetup = args.reason === 'setup';
   await mailer().emails.send({
     from: env.alertFrom,
     to: args.to,
-    subject: `${args.siteName}: checkout is down — not something code can fix`,
+    subject: isSetup
+      ? `${args.siteName}: checkout is down — Fixloop needs access before it can fix it`
+      : `${args.siteName}: checkout is down — not something code can fix`,
     html: `
       <div style="font-family:Geist,Inter,system-ui,sans-serif;max-width:520px">
         <p style="font-size:18px"><strong>What broke:</strong> ${args.whatBroke}</p>
-        <p><strong>Who is down:</strong> ${args.whoIsDown}</p>
-        <p style="color:#555">Fixloop cannot fix this with a code change. It will keep
-        checking and tell you the moment checkout works again.</p>
+        <p><strong>${isSetup ? 'What is stopping Fixloop' : 'Who is down'}:</strong> ${args.whoIsDown}</p>
+        <p style="color:#555">${isSetup
+          ? 'Fixloop knows the fix and can write it, but it cannot open a pull request ' +
+            'until it has write access to the repository. Nothing on your shop has changed.'
+          : 'Fixloop cannot fix this with a code change. It will keep checking and tell ' +
+            'you the moment checkout works again.'}</p>
       </div>`,
   });
 }

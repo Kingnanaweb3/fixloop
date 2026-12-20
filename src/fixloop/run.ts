@@ -300,9 +300,8 @@ async function runFixLoop(
         await sendNotFixableEmail({
           to: site.owner_email, siteName: site.name,
           whatBroke: d.cause,
-          whoIsDown:
-            'Fixloop found the cause but could not open a pull request. ' +
-            `This is a setup problem, not a problem with your shop: ${lastFailure}`,
+          reason: 'setup',
+          whoIsDown: lastFailure,
         });
         return `stopped: setup problem (${lastFailure})`;
       }
