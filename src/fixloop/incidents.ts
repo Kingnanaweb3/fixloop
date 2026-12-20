@@ -49,11 +49,15 @@ export async function recordFailure(args: {
   return tx(async (q) => {
     await q(`select pg_advisory_xact_lock(hashtext('fixloop:incident:' || $1))`, [args.siteId]);
 
+    // Match on the problem, not just the site. Keyed on the site alone, one
+    // incident that gave up swallowed every later break on that shop forever,
+    // including breaks at a different step with a different error.
+    const key = problemKey(args.failedStep, args.errorText);
     const [found] = await q<IncidentRow>(
       `select * from incidents
-        where site_id = $1 and status <> 'resolved'
+        where site_id = $1 and status <> 'resolved' and problem_key = $2
         order by opened_at desc limit 1`,
-      [args.siteId],
+      [args.siteId, key],
     );
 
     // A fix nobody approved must not block the site forever. Once it is past
@@ -95,8 +99,7 @@ export async function recordFailure(args: {
             problem_key, problem_note)
          values ($1, $2, $3, $4, 1, now(), $5, $6)
          returning *`,
-        [args.siteId, args.checkId, args.failedStep, args.errorText,
-          problemKey(args.failedStep, args.errorText),
+        [args.siteId, args.checkId, args.failedStep, args.errorText, key,
           normalizeError(args.errorText)],
       );
       incident = row as IncidentRow;
