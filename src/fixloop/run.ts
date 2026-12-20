@@ -43,7 +43,13 @@ export async function onFailedCheck(args: {
   // break: a failure during a break already being handled (or stopped by a
   // guard) is logged against it and starts no new AI work.
   const { incident, isNew } = await recordFailure(args);
-  if (!isNew) {
+
+  // An incident that is 'open' has no work in flight: either nothing has
+  // started yet, or a fix was thrown out by the gate. The shop is still
+  // broken, so the next failure should start the next attempt rather than
+  // be filed away behind a fix that no longer exists.
+  const idle = incident.status === 'open';
+  if (!isNew && !idle) {
     return {
       incidentId: incident.id,
       action: `already handling (${incident.status}), failure ${incident.fail_count} logged`,
