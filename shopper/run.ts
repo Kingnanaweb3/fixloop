@@ -7,6 +7,7 @@
  * Optional: JOURNEY_JSON overrides how elements are found on this shop.
  */
 import { runShopperCheck } from './check';
+import { runBrowserGate } from './gate';
 import { parseJourney } from '../src/lib/journey';
 
 function req(name: string): string {
@@ -62,6 +63,88 @@ async function main() {
   });
   if (!res.ok) throw new Error(`Report rejected: ${res.status} ${await res.text()}`);
   console.log('[shopper]', await res.text());
+
+  await runPendingGate({ siteId, fixloopUrl, journey });
+}
+
+/**
+ * The app can write a fix but cannot check it: it runs as a serverless
+ * function with no browser and a 300 second ceiling. So after every walk the
+ * runner asks whether a fix is waiting on the browser checks, and does them.
+ *
+ * Asking after every walk, rather than being told, means a fix is still
+ * picked up when the request that wrote it timed out before answering.
+ */
+async function runPendingGate(args: {
+  siteId: string;
+  fixloopUrl: string;
+  journey: ReturnType<typeof parseJourney>;
+}): Promise<void> {
+  const res = await fetch(`${args.fixloopUrl}/api/pending-gate?siteId=${args.siteId}`);
+  if (!res.ok) return;
+  const { pending } = (await res.json()) as {
+    pending: null | { incidentId: string; fixAttemptId: string; branch: string; productionUrl: string };
+  };
+  if (!pending) return;
+
+  console.log(`[gate] a fix is waiting on the browser checks (${pending.branch})`);
+
+  // Vercel has to build the branch first. Poll rather than block the app.
+  const deadline = Date.now() + 300_000;
+  let previewUrl: string | undefined;
+  while (Date.now() < deadline) {
+    const look = await fetch(
+      `${args.fixloopUrl}/api/preview?branch=${encodeURIComponent(pending.branch)}`,
+    );
+    const got = (await look.json()) as { state: string; url: string | null };
+    if (got.url) { previewUrl = got.url; break; }
+    if (got.state === 'ERROR') {
+      await postGate(args.fixloopUrl, pending, false, [
+        { name: 'preview_shopper', passed: false, detail: 'The preview build failed on Vercel' },
+      ]);
+      return;
+    }
+    process.stdout.write(`[gate] preview ${got.state}, waiting\n`);
+    await new Promise((r) => setTimeout(r, 10_000));
+  }
+
+  if (!previewUrl) {
+    await postGate(args.fixloopUrl, pending, false, [
+      { name: 'preview_shopper', passed: false, detail: 'No preview build was ready within 5 minutes' },
+    ]);
+    return;
+  }
+
+  console.log(`[gate] preview ready: ${previewUrl}`);
+  const gate = await runBrowserGate({
+    previewUrl,
+    productionUrl: pending.productionUrl,
+    journey: args.journey,
+  });
+  for (const c of gate.checks) {
+    console.log(`[gate]   ${c.passed ? 'PASS' : 'FAIL'} ${c.name} - ${c.detail}`);
+  }
+  await postGate(args.fixloopUrl, pending, gate.passed, gate.checks, previewUrl);
+}
+
+async function postGate(
+  fixloopUrl: string,
+  pending: { incidentId: string; fixAttemptId: string },
+  passed: boolean,
+  checks: { name: 'preview_shopper' | 'looks'; passed: boolean; detail: string }[],
+  previewUrl?: string,
+): Promise<void> {
+  const res = await fetch(`${fixloopUrl}/api/incidents/${pending.incidentId}/gate`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      fixAttemptId: pending.fixAttemptId,
+      passed,
+      ...(previewUrl ? { previewUrl } : {}),
+      checks,
+    }),
+  });
+  console.log('[gate]', await res.text());
 }
 
 main().catch((err) => { console.error(err); process.exit(1); });

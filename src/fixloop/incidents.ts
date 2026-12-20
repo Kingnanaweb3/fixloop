@@ -29,7 +29,7 @@ export type IncidentRow = {
  * are left open by a passing check only for as long as the timeout allows:
  * past that, an unapproved fix would block every later break on the site.
  */
-const WAITING_ON_A_PERSON = ['awaiting_approval', 'approved', 'fixing', 'live'];
+const WAITING_ON_A_PERSON = ['awaiting_approval', 'approved', 'fixing', 'live', 'awaiting_gate'];
 
 /**
  * A failed check becomes part of an incident. One incident per break: while

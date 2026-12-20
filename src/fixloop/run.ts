@@ -11,7 +11,8 @@ import { triage } from './steps/triage';
 import { diagnose, loadSuspectSources } from './steps/diagnose';
 import { writePatch, renderDiff } from './steps/patch';
 import { explainToOwner } from './steps/explain';
-import { runGate } from './steps/gate';
+import { runSizeCheck } from './steps/gate';
+import type { GateCheck } from './types';
 
 type Site = {
   id: string; name: string; url: string; repo_full_name: string;
@@ -23,6 +24,7 @@ type Site = {
 type Incident = {
   id: string; site_id: string; status: string; kind: string | null;
   summary: string | null; opened_at: Date; confirmed_at: Date | null;
+  failed_step: string | null;
 };
 
 
@@ -217,68 +219,38 @@ async function runFixLoop(
       });
       openPr = pr.prNumber;
 
-      const gate = await runGate({
-        edits: written.patch.edits,
-        suspectFiles: d.suspectFiles,
-        branch,
-        productionUrl: site.url,
-      });
+      const size = runSizeCheck({ edits: written.patch.edits, suspectFiles: d.suspectFiles });
 
       await query(
         `update fix_attempts
-            set branch=$2, pr_number=$3, preview_url=$4, diff=$5, edits=$6,
-                gate_result=$7, ai_ms=$8, total_ms=$9, cost_usd=$10, baseline_usd=$11,
-                explanation=$12
+            set branch=$2, pr_number=$3, diff=$4, edits=$5, gate_result=$6,
+                ai_ms=$7, total_ms=$8, cost_usd=$9, baseline_usd=$10, explanation=$11
           where id=$1`,
         [
-          fixAttemptId, branch, pr.prNumber, gate.previewUrl ?? null,
-          renderDiff(written.patch.edits), JSON.stringify(written.patch.edits),
-          JSON.stringify(gate), written.aiMs, Date.now() - startedAt,
-          written.costUsd, written.baselineUsd, written.patch.note,
+          fixAttemptId, branch, pr.prNumber, renderDiff(written.patch.edits),
+          JSON.stringify(written.patch.edits),
+          JSON.stringify({ passed: size.passed, checks: [size] }),
+          written.aiMs, Date.now() - startedAt, written.costUsd, written.baselineUsd,
+          written.patch.note,
         ],
       );
 
-      if (!gate.passed) {
-        const failed = gate.checks.find((c) => !c.passed);
-        lastFailure = `${failed?.name}: ${failed?.detail}`;
+      if (!size.passed) {
+        lastFailure = `size: ${size.detail}`;
         await query(`update fix_attempts set status='gate_failed' where id=$1`, [fixAttemptId]);
         await closeFixPr(site.repo_full_name, pr.prNumber);
         openPr = undefined;
         continue;
       }
 
-      // Through the gate. Now, and only now, a person decides.
-      const plain = await explainToOwner({
-        incidentId, fixAttemptId,
-        cause: d.cause, patchNote: written.patch.note, failedStep: failure.failedStep,
-      });
-
-      const current = await one<Incident>(`select * from incidents where id=$1`, [incidentId]);
-      const minutesDown = minutesBetween(current.opened_at, new Date());
-
-      await query(
-        `update fix_attempts set status='awaiting_approval', explanation=$2 where id=$1`,
-        [fixAttemptId, `${plain.whatBroke} ${plain.whatTheFixDoes}`],
-      );
-      const lostSoFar = ordersLost(Number(site.orders_per_hour), minutesDown);
-      await query(
-        `update incidents set status='awaiting_approval', orders_lost_estimate=$2 where id=$1`,
-        [incidentId, lostSoFar],
-      );
-
-      await sendApprovalEmail({
-        to: site.owner_email,
-        siteName: site.name,
-        whatBroke: plain.whatBroke,
-        whatTheFixDoes: plain.whatTheFixDoes,
-        downForMinutes: minutesDown,
-        ordersLost: lostSoFar,
-        costUsd: written.costUsd,
-        previewUrl: gate.previewUrl ?? site.url,
-        fixAttemptId,
-      });
-
-      return `fix ready, waiting for approval (attempt ${attempt}, ${written.aiMs} ms of AI)`;
+      // The three remaining gate checks need Vercel's build and a real
+      // browser. This app is a serverless function: it is killed at 300
+      // seconds and cannot start Chromium, so holding the request open while
+      // a build runs is how every attempt used to die half-finished. Hand
+      // the rest to the runner, which already has a browser, and stop here.
+      await query(`update fix_attempts set status='awaiting_gate' where id=$1`, [fixAttemptId]);
+      await query(`update incidents set status='awaiting_gate' where id=$1`, [incidentId]);
+      return `fix written, waiting for the runner to check the preview (attempt ${attempt}, ${written.aiMs} ms of AI)`;
     } catch (err) {
       lastFailure = err instanceof Error ? err.message : String(err);
       await query(`update fix_attempts set status='failed', explanation=$2 where id=$1`,
@@ -411,4 +383,86 @@ export async function watchAndUndo(args: {
     whoIsDown: 'Fixloop put the last working version back. Nothing else will change on its own.',
   });
   return 'fix made it worse, rolled back to the last working version';
+}
+
+
+/**
+ * The runner has finished the gate checks that need a browser. Record them
+ * alongside the size check the app ran, and either ask a person or throw the
+ * change away.
+ */
+export async function completeGate(args: {
+  incidentId: string;
+  fixAttemptId: string;
+  checks: GateCheck[];
+  passed: boolean;
+  previewUrl?: string;
+}): Promise<{ action: string }> {
+  const attempt = await one<{
+    id: string; incident_id: string; attempt_no: number; status: string;
+    cause: string | null; explanation: string | null; pr_number: number | null;
+    gate_result: { checks?: GateCheck[] } | null; cost_usd: string;
+  }>(`select * from fix_attempts where id=$1`, [args.fixAttemptId]);
+
+  if (attempt.status !== 'awaiting_gate') {
+    return { action: `attempt is ${attempt.status}, not waiting on the gate` };
+  }
+
+  const incident = await one<Incident>(`select * from incidents where id=$1`, [args.incidentId]);
+  const site = await one<Site>(`select * from sites where id=$1`, [incident.site_id]);
+
+  const already = attempt.gate_result?.checks ?? [];
+  const checks = [...already, ...args.checks];
+  const passed = args.passed && already.every((c) => c.passed);
+
+  await query(
+    `update fix_attempts set gate_result=$2, preview_url=$3 where id=$1`,
+    [args.fixAttemptId, JSON.stringify({ passed, checks }), args.previewUrl ?? null],
+  );
+
+  if (!passed) {
+    const failed = checks.find((c) => !c.passed);
+    await query(`update fix_attempts set status='gate_failed' where id=$1`, [args.fixAttemptId]);
+    if (attempt.pr_number !== null) await closeFixPr(site.repo_full_name, attempt.pr_number);
+    await query(
+      `update incidents set status='open', last_error=$2 where id=$1`,
+      [args.incidentId, `gate failed: ${failed?.name} - ${failed?.detail}`],
+    );
+    return { action: `gate failed on ${failed?.name}: ${failed?.detail}` };
+  }
+
+  // Through the gate. Now, and only now, a person decides.
+  const plain = await explainToOwner({
+    incidentId: args.incidentId,
+    fixAttemptId: args.fixAttemptId,
+    cause: attempt.cause ?? 'unknown',
+    patchNote: attempt.explanation ?? '',
+    failedStep: incident.failed_step ?? 'checkout',
+  });
+
+  const minutesDown = minutesBetween(incident.opened_at, new Date());
+  const lostSoFar = ordersLost(Number(site.orders_per_hour), minutesDown);
+
+  await query(
+    `update fix_attempts set status='awaiting_approval', explanation=$2 where id=$1`,
+    [args.fixAttemptId, `${plain.whatBroke} ${plain.whatTheFixDoes}`],
+  );
+  await query(
+    `update incidents set status='awaiting_approval', orders_lost_estimate=$2 where id=$1`,
+    [args.incidentId, lostSoFar],
+  );
+
+  await sendApprovalEmail({
+    to: site.owner_email,
+    siteName: site.name,
+    whatBroke: plain.whatBroke,
+    whatTheFixDoes: plain.whatTheFixDoes,
+    downForMinutes: minutesDown,
+    ordersLost: lostSoFar,
+    costUsd: Number(attempt.cost_usd),
+    previewUrl: args.previewUrl ?? site.url,
+    fixAttemptId: args.fixAttemptId,
+  });
+
+  return { action: 'through the gate, waiting for approval' };
 }

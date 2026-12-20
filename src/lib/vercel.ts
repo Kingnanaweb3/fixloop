@@ -34,6 +34,14 @@ export async function listDeployments(limit = 20): Promise<Deployment[]> {
   return res.deployments;
 }
 
+/** One look for a branch's preview build. Returns undefined if there is none yet. */
+export async function findBranchPreview(branch: string): Promise<Deployment | undefined> {
+  const all = await listDeployments(20);
+  return all.find(
+    (d) => d.target !== 'production' && d.meta?.['githubCommitRef'] === branch,
+  );
+}
+
 /** The preview build for a branch, once Vercel has finished it. */
 export async function waitForBranchPreview(
   branch: string,
