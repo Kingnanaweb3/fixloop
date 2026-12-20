@@ -86,6 +86,11 @@ export async function runShopperCheck(opts: {
   journey?: Journey;
   screenshotPath?: string;
   timeoutMs?: number;
+  /**
+   * Sent with every request. Used to carry a Vercel protection bypass so the
+   * shopper can walk a preview build that is still private to the public.
+   */
+  extraHeaders?: Record<string, string>;
 }): Promise<CheckResult> {
   const started = Date.now();
   const journey = opts.journey ?? DEFAULT_JOURNEY;
@@ -112,6 +117,7 @@ export async function runShopperCheck(opts: {
     const context = await browser.newContext({
       // Tagged so the owner can filter these visits out of analytics.
       userAgent: 'Mozilla/5.0 (compatible; FixloopChecker/0.1; +https://fixloop.dev/checker)',
+      ...(opts.extraHeaders ? { extraHTTPHeaders: opts.extraHeaders } : {}),
     });
     const page = await context.newPage();
     page.setDefaultTimeout(perElement);

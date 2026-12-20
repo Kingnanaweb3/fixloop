@@ -83,7 +83,10 @@ async function runPendingGate(args: {
   const res = await fetch(`${args.fixloopUrl}/api/pending-gate?siteId=${args.siteId}`);
   if (!res.ok) return;
   const { pending } = (await res.json()) as {
-    pending: null | { incidentId: string; fixAttemptId: string; branch: string; productionUrl: string };
+    pending: null | {
+      incidentId: string; fixAttemptId: string; branch: string;
+      productionUrl: string; bypassSecret: string | null;
+    };
   };
   if (!pending) return;
 
@@ -121,6 +124,7 @@ async function runPendingGate(args: {
     previewUrl,
     productionUrl: pending.productionUrl,
     journey: args.journey,
+    ...(pending.bypassSecret ? { bypassSecret: pending.bypassSecret } : {}),
   });
   for (const c of gate.checks) {
     console.log(`[gate]   ${c.passed ? 'PASS' : 'FAIL'} ${c.name} - ${c.detail}`);

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { query } from '@/lib/db';
+import { env } from '@/lib/env';
 
 export const runtime = 'nodejs';
 
@@ -33,6 +34,9 @@ export async function GET(req: Request) {
       fixAttemptId: row.fix_attempt_id,
       branch: row.branch,
       productionUrl: row.url,
+      // Previews stay private to the public; the runner is let through with
+      // this rather than by turning the protection off.
+      bypassSecret: env.vercelBypassSecret ?? null,
     },
   });
 }

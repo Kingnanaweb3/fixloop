@@ -24,7 +24,12 @@ export async function runBrowserGate(args: {
   previewUrl: string;
   productionUrl: string;
   journey?: unknown;
+  /** Lets the shopper through Vercel's protection on a private preview. */
+  bypassSecret?: string;
 }): Promise<{ passed: boolean; checks: BrowserGateCheck[] }> {
+  const bypass = args.bypassSecret
+    ? { 'x-vercel-protection-bypass': args.bypassSecret, 'x-vercel-set-bypass-cookie': 'true' }
+    : undefined;
   const checks: BrowserGateCheck[] = [];
   const dir = await mkdtemp(join(tmpdir(), 'fixloop-gate-'));
   const previewShot = join(dir, 'preview.png');
@@ -34,6 +39,7 @@ export async function runBrowserGate(args: {
     baseUrl: args.previewUrl,
     screenshotPath: previewShot,
     ...(args.journey ? { journey: args.journey as never } : {}),
+    ...(bypass ? { extraHeaders: bypass } : {}),
   });
   checks.push({
     name: 'preview_shopper',

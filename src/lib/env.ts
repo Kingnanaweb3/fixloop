@@ -43,6 +43,8 @@ export const env = {
   get githubBaseBranch() { return process.env.GITHUB_BASE_BRANCH ?? 'main'; },
   get vercelToken() { return req('VERCEL_TOKEN'); },
   get vercelProjectId() { return req('VERCEL_PROJECT_ID'); },
+  /** Optional. Lets the runner walk a preview that is private to the public. */
+  get vercelBypassSecret(): string | undefined { return process.env['VERCEL_BYPASS_SECRET']; },
   get vercelTeamId() { return process.env.VERCEL_TEAM_ID; },
   get resendKey() { return req('RESEND_API_KEY'); },
   get alertFrom() { return req('ALERT_FROM'); },
