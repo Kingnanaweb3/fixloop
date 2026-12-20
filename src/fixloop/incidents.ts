@@ -80,6 +80,13 @@ export async function recordFailure(args: {
       }
     }
 
+    // A setup problem is the operator's to fix, and they may have fixed it
+    // since. Holding the incident closed forever means granting the access
+    // never un-sticks anything, so let a new failure try again.
+    if (open && open.status === 'gave_up' && open.stop_reason === 'needs_setup') {
+      open = undefined;
+    }
+
     let incident: IncidentRow;
     let isNew: boolean;
     if (open) {
